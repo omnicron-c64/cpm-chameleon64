@@ -180,14 +180,14 @@ T80s #(.Mode(0), .T2Write(1), .IOWait(1)) cpu (
 // ------------------------------------------------------------------ memory map
 reg        rom_en = 1;
 reg  [3:0] bank = 0;
-reg  [7:0] bootrom [0:4095];
+reg  [7:0] bootrom [0:8191];            // 8 KB boot ROM overlay at $0000-$1FFF
 initial $readmemh("rtl/bootrom.hex", bootrom);
 reg  [7:0] rom_q;
-always @(posedge clk_sys) rom_q <= bootrom[A[11:0]];
+always @(posedge clk_sys) rom_q <= bootrom[A[12:0]];
 
 wire       mem_rd  = !mreq_n && !rd_n && rfsh_n;
 wire       mem_wr  = !mreq_n && !wr_n;
-wire       rom_sel = rom_en && (A[15:12] == 4'h0);
+wire       rom_sel = rom_en && (A[15:13] == 3'b000);
 wire [3:0] mbank   = (A[15:14] == 2'b11) ? 4'd0 : bank;
 
 // ------------------------------------------------------------------ SDRAM

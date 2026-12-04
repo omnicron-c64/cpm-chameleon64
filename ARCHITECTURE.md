@@ -13,7 +13,7 @@ A dedicated Turbo Chameleon 64 V1 core that runs CP/M Plus 3.0: genuine Digital 
 - Z80 (T80s) with a clock enable of about 4.2 MHz (`clk_sys` / 12). The clock enable stalls while an SDRAM access is in flight, so any CPU speed is safe.
 - RAM is in SDRAM: one Z80 byte per 16-bit word (low byte). The word address is `{bank, A15..A0}`.
 - Banking (CP/M 3): `$0000–$BFFF` comes from the selected bank (port `$A1`); `$C000–$FFFF` is common, always bank 0.
-- Boot ROM: 4 KB of block RAM overlaid at `$0000–$0FFF` after reset. Reads come from the ROM and writes go to the RAM underneath. Writing bit 0 = 1 to port `$A0` removes the overlay.
+- Boot ROM: 8 KB of block RAM overlaid at `$0000–$1FFF` after reset. Reads come from the ROM and writes go to the RAM underneath. Writing bit 0 = 1 to port `$A0` removes the overlay.
 
 ## I/O ports
 | Port | R/W | Function |

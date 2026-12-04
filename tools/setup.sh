@@ -63,7 +63,7 @@ cp $S/ARCHITECTURE.md .
 python3 tools/mkfont.py /usr/share/consolefonts/Lat15-VGA16.psf.gz rtl/font8x16.hex
 z80asm -l/tmp/monitor.lst -o rom/monitor.bin rom/monitor.asm > /tmp/z80asm.out 2>&1 || true
 if [ -s /tmp/z80asm.out ]; then cat /tmp/z80asm.out; echo 'monitor: assembler reported problems'; exit 1; fi
-python3 tools/bin2hex.py rom/monitor.bin rtl/bootrom.hex 4096
+python3 tools/bin2hex.py rom/monitor.bin rtl/bootrom.hex 8192
 
 # --- OSD config string length must match CONF_LEN
 python3 - <<'EOF'

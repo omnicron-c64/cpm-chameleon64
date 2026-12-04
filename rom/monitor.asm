@@ -53,6 +53,9 @@ STACK:	equ	0FFF0h
 
 start:	ld	a,1
 	out	(LEDP),a
+	xor	a
+	ld	(fastm),a		; RAM is random after power-on
+	call	busfree			; release the IEC bus, clear the shadow
 	call	cls
 	ld	hl,0
 	ld	(dmpa),hl
@@ -89,6 +92,8 @@ prompt:	ld	hl,s_prompt
 	jp	z,c_errch
 	cp	'J'
 	jp	z,c_lines
+	cp	'Q'
+	jp	z,c_burst
 	cp	'M'
 	jp	z,c_mod
 	cp	'G'
@@ -129,6 +134,190 @@ bitn:	equ	VARS+134
 tstart:	equ	VARS+136		; word
 iecdev:	equ	VARS+138
 lnum:	equ	VARS+140		; word
+fastm:	equ	VARS+142		; announce fast serial on ATN commands
+btrk:	equ	VARS+143
+bsec:	equ	VARS+144
+bcmd:	equ	VARS+145
+bptr:	equ	VARS+146		; word
+blen:	equ	VARS+148
+btmp:	equ	VARS+149
+bbuf:	equ	VARS+150		; 8 bytes: burst command
+FSST:	equ	0C4h			; fast serial status / control
+FSDAT:	equ	0C5h			; fast serial data
+
+; Q t s [1] - burst-read one sector (1571 fast serial) to $3000
+;   (C128 CP/M FAST8502/CXDISK: "U0" cmd trk sec count on channel 15,
+;    then toggle CLK for the status byte and for every data byte)
+c_burst: call	gethex
+	jp	c,err
+	ld	a,l
+	ld	(btrk),a
+	call	gethex
+	jp	c,err
+	ld	a,l
+	ld	(bsec),a
+	xor	a			; command 0 = read, side 0, drive 0
+	ld	(bcmd),a
+	call	gethex
+	jr	c,bq0
+	ld	a,l
+	or	a
+	jr	z,bq0
+	ld	a,10h			; side 1
+	ld	(bcmd),a
+bq0:	ld	hl,bbuf			; Inquire Disk first (C128 dsktst): logs the disk for burst
+	ld	(hl),'U'
+	inc	hl
+	ld	(hl),'0'
+	inc	hl
+	ld	(hl),04h		; %00000100 inquire disk
+	ld	hl,bbuf
+	ld	b,3
+	call	bsend
+	jp	c,iecerr
+	call	ctog			; clock out the inquire status
+	call	fsget
+	jp	c,bq_to
+	push	af
+	ld	hl,s_binq
+	call	puts
+	pop	af
+	call	phex8
+	call	busfree			; CLK high (clk$hi)
+	ld	hl,bbuf+2		; burst read: U0 cmd trk sec count
+	ld	a,(bcmd)
+	ld	(hl),a
+	inc	hl
+	ld	a,(btrk)
+	ld	(hl),a
+	inc	hl
+	ld	a,(bsec)
+	ld	(hl),a
+	inc	hl
+	ld	(hl),1			; one sector
+	ld	hl,bbuf
+	ld	b,6
+	call	bsend
+	jp	c,iecerr
+	call	ctog			; clock out the status byte
+	call	fsget
+	jp	c,bq_to
+	push	af
+	ld	hl,s_bstat
+	call	puts
+	pop	af
+	push	af
+	call	phex8
+	pop	af
+	and	0Eh
+	jr	nz,bq_end		; error: no data follows
+	ld	hl,3000h
+	ld	bc,256
+bq1:	call	ctog
+	call	fsget
+	jp	c,bq_to
+	ld	(hl),a
+	inc	hl
+	dec	bc
+	ld	a,b
+	or	c
+	jr	nz,bq1
+	call	busfree
+	ld	hl,3000h
+	ld	(dmpa),hl
+	jp	cd1			; dump the sector
+bq_end:	call	busfree
+	jp	prompt
+bq_to:	call	busfree
+	ld	hl,s_bto
+	call	puts
+	jp	prompt
+; send a burst command (HL = bytes, B = count) to channel 15 of drive 8,
+; announcing fast serial; last byte with EOI. CY on error.
+bsend:	ld	(bptr),hl
+	ld	a,b
+	ld	(blen),a
+	ld	a,1
+	ld	(fastm),a
+	ld	a,8
+	ld	(iecdev),a
+	or	20h
+	call	atncmd			; LISTEN 8
+	jr	c,bs_err
+	ld	a,6Fh			; channel 15
+	call	sendb
+	jr	c,bs_err
+	call	atnoff
+bs1:	ld	hl,(bptr)
+	ld	a,(hl)
+	inc	hl
+	ld	(bptr),hl
+	ld	(btmp),a
+	ld	a,(blen)
+	dec	a
+	ld	(blen),a
+	jr	nz,bs2
+	ld	a,1			; last byte: EOI
+	ld	(eoif),a
+bs2:	ld	a,(btmp)
+	call	sendb
+	jr	c,bs_err
+	ld	a,(blen)
+	or	a
+	jr	nz,bs1
+	call	unlisten		; announces fast too
+	xor	a
+	ld	(fastm),a
+	ld	a,2			; reset the receiver
+	out	(FSST),a
+	or	a
+	ret
+bs_err:	xor	a
+	ld	(fastm),a
+	scf
+	ret
+
+; toggle CLK (burst handshake)
+ctog:	push	hl
+	ld	hl,iecsh
+	ld	a,(hl)
+	xor	IECCLK
+	ld	(hl),a
+	out	(IECO),a
+	pop	hl
+	ret
+
+; wait for a fast-serial byte, up to ~4 s (the drive may have to spin up and
+; find a header first; the C128 waits forever); A = byte, CY on timeout
+fsget:	push	hl
+	push	de
+	push	bc
+	ld	b,200			; 200 x 20 ms
+fg0:	call	usnow
+	ld	(tstart),hl
+fg1:	in	a,(FSST)
+	rrca
+	jr	c,fg2
+	call	usnow
+	ld	de,(tstart)
+	or	a
+	sbc	hl,de
+	ld	de,20000
+	or	a
+	sbc	hl,de
+	jr	c,fg1
+	djnz	fg0
+	pop	bc
+	pop	de
+	pop	hl
+	scf
+	ret
+fg2:	in	a,(FSDAT)
+	pop	bc
+	pop	de
+	pop	hl
+	or	a
+	ret
 
 ; J - show the IEC line levels
 c_lines: ld	hl,s_lines
@@ -384,8 +573,30 @@ wg2:	pop	hl
 	ret
 
 ; A = command byte sent under ATN (LISTEN/TALK/UNLISTEN/UNTALK + device)
+; With (fastm) set, announce a fast host first like the C128 KERNAL (list1):
+; send $FF on the fast serial port (SRQ clock, 4 us per half bit) before ATN.
 atncmd:	push	af
-	xor	a
+	ld	a,(fastm)
+	or	a
+	jr	z,ac0
+	ld	a,(iecsh)
+	and	IECATN
+	jr	nz,ac0			; already under ATN: no announcement
+	ld	a,0FFh
+	out	(FSDAT),a
+	ld	de,0
+acw:	in	a,(FSST)		; wait for the transmission
+	and	2
+	jr	z,acw2
+	inc	de
+	ld	a,d
+	cp	40h
+	jr	c,acw
+acw2:	ld	de,100			; delay for the 1571
+	call	delay
+	ld	a,2			; reset our receiver (the drive may answer fast)
+	out	(FSST),a
+ac0:	xor	a
 	ld	(eoif),a
 	ld	a,IECDAT
 	call	clrb
@@ -709,11 +920,11 @@ ck6:	ex	(sp),hl
 	jr	ck1
 
 ; B - boot CP/M 3: load CPM3.SYS from drive A blocks 0..63 (the reserved tracks)
-;   staging: bank 15, $1000-$8FFF (above the ROM overlay)
+;   staging: bank 15, $2000-$9FFF (above the 8 KB ROM overlay)
 ;   header:  +0 resident top page, +1 resident pages, +2 banked top page,
 ;            +3 banked pages, +4/5 entry; records start at +256, each part
 ;            stored top-down (as DRI's CPMLDR loads it)
-STAGE:	equ	1000h
+STAGE:	equ	2000h
 BOUNCE:	equ	0C100h			; 128-byte bounce buffer in common RAM
 TRAMP:	equ	0C080h			; trampoline: OUT ($A0),A / JP entry
 c_boot:	ld	sp,0C200h		; stack low in common RAM, clear of CP/M
@@ -911,8 +1122,8 @@ ds8:	inc	b
 ; ------------------------------------------------------------ memory test
 memtest: ld	hl,s_mem
 	call	puts
-	; bank 0: $1000-$FDFF pattern test
-	ld	hl,1000h
+	; bank 0: $2000-$FDFF pattern test
+	ld	hl,2000h
 mt1:	ld	a,h
 	xor	l
 	xor	55h
@@ -921,7 +1132,7 @@ mt1:	ld	a,h
 	ld	a,h
 	cp	0FEh
 	jr	nz,mt1
-	ld	hl,1000h
+	ld	hl,2000h
 mt2:	ld	a,h
 	xor	l
 	xor	55h
@@ -1462,6 +1673,9 @@ s_nosys: defb	0Dh,0Ah,"no CP/M system on drive A",0
 s_lines: defb	0Dh,0Ah,"IEC:",0
 s_lnames: defb	"ATN",0,"CLK",0,"DAT",0,"SRQ",0
 s_iecerr: defb	0Dh,0Ah,"IEC: device not present / no response",0
+s_bstat: defb	0Dh,0Ah,"burst status ",0
+s_binq:	defb	0Dh,0Ah,"inquire status ",0
+s_bto:	defb	0Dh,0Ah,"burst: no fast-serial byte from the drive (timeout)",0
 s_help:	defb	0Dh,0Ah,"D [addr]        dump 256 bytes"
 	defb	0Dh,0Ah,"M addr bb ..    modify memory"
 	defb	0Dh,0Ah,"G addr          jump"
@@ -1473,7 +1687,8 @@ s_help:	defb	0Dh,0Ah,"D [addr]        dump 256 bytes"
 	defb	0Dh,0Ah,"J               IEC line levels"
 	defb	0Dh,0Ah,"E [dev]         read drive error channel (default 8)"
 	defb	0Dh,0Ah,"@ text          send DOS command to drive 8"
-	defb	0Dh,0Ah,"$               directory of drive 8",0
+	defb	0Dh,0Ah,"$               directory of drive 8"
+	defb	0Dh,0Ah,"Q t s [1]       1571 burst read track t sector s (hex, 1=side 1) to 3000",0
 
 ; ------------------------------------------------------------ key tables
 ; PS/2 scan code set 2 -> ASCII, codes 00-7F
