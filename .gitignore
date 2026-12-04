@@ -1,0 +1,17 @@
+chameleon64/db/
+chameleon64/incremental_db/
+chameleon64/output_files/
+chameleon64/*.qsf
+chameleon64/*.qpf
+chameleon64/*.qdf
+chameleon64/*.log
+chameleon64/*.ppf
+chameleon64/*.txt
+chameleon64/*_files.tcl
+firmware/*.o
+firmware/*.asm
+firmware/*.bin
+firmware/*.map
+firmware/*.vhd
+rom/*.bin
+*.log
