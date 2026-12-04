@@ -36,6 +36,15 @@ DLBA0:	equ	0B1h
 DCMD:	equ	0B5h
 DPTR:	equ	0B6h
 DDATA:	equ	0B7h
+IECO:	equ	0C0h			; IEC out: bit0 ATN, 1 CLK, 2 DATA (1 = pull low)
+IECI:	equ	0C1h			; IEC in: same bits, 1 = line low
+USL:	equ	0C2h			; microsecond counter (read USL first)
+USH:	equ	0C3h
+FSST:	equ	0C4h			; fast serial: bit0 rx ready, bit1 txing; write 2 = reset rx
+FSDAT:	equ	0C5h
+IECATN:	equ	1
+IECCLK:	equ	2
+IECDAT:	equ	4
 
 	org	ORIGIN
 
@@ -80,6 +89,7 @@ boot:	di
 	xor	a
 	ld	(curbnk),a
 	out	(BANKP),a
+	call	busfree
 	call	coninit
 	ld	hl,signon
 	call	puts
@@ -212,6 +222,7 @@ mvx3:	ld	a,(curbnk)
 seldsk:	ld	hl,0
 	ld	a,c
 	cp	4
+	jp	z,sel71			; E: = real 1571 on the IEC port
 	ret	nc
 	ld	(curdsk),a
 	ld	b,a			; is an image mounted on this drive?
@@ -287,7 +298,10 @@ dc1:	in	a,(DCMD)
 	inc	a
 	ret
 
-read:	call	setlba
+read:	ld	a,(curdsk)
+	cp	4
+	jp	z,f71rd
+	call	setlba
 	ld	a,1
 	call	dcmd
 	or	a
@@ -305,7 +319,10 @@ read:	call	setlba
 	xor	a
 	ret
 
-write:	call	setlba
+write:	ld	a,(curdsk)
+	cp	4
+	jp	z,f71wr
+	call	setlba
 	out	(DPTR),a
 	ld	a,(dmabnk)
 	out	(BANKP),a
@@ -327,8 +344,8 @@ flush:	xor	a
 drvtbl:	ld	hl,dtbl			; GENCPM reads this LD HL,nnnn
 	ret
 
-dtbl:	defw	dph0,dph1,dph2,dph3
-	defw	0,0,0,0,0,0,0,0,0,0,0,0
+dtbl:	defw	dph0,dph1,dph2,dph3,dph4
+	defw	0,0,0,0,0,0,0,0,0,0,0
 
 ; DPH: XLT, 9 scratch bytes, MF, DPB, CSV, ALV, DIRBCB, DTABCB, HASH, HBANK
 ; 0FFFEh asks GENCPM to allocate the buffer.
@@ -357,6 +374,606 @@ dpb:	defw	128
 	defb	0FFh,0
 	defw	256,2
 	defb	2,3
+
+; E: real 1571 (device 8) over IEC with C128 burst (fast serial) transfers
+dph4:	defw	0
+	defb	0,0,0,0,0,0,0,0,0,0
+	defw	dpb4,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
+	defb	0
+; working DPB, set at login from the disk's boot sector (C128 DS by default,
+; the largest, so GENCPM sizes the CSV/ALV for it)
+dpb4:	defw	8
+	defb	4,15,1
+	defw	169,127
+	defb	0C0h,0
+	defw	32,0
+	defb	3,7
+; C128 CP/M double sided GCR: dpb 1024,1,340,2048,128,0 (cxdisk dpb$c128$DS)
+;   CP/M "track" = 1 KB index (0..339) = four 256-byte GCR sectors
+dpbds:	defw	8
+	defb	4,15,1
+	defw	169,127
+	defb	0C0h,0
+	defw	32,0
+	defb	3,7
+; C128 CP/M single sided GCR: dpb 1024,1,170,1024,64,0
+dpbss:	defw	8
+	defb	3,7,0
+	defw	169,63
+	defb	0C0h,0
+	defw	16,0
+	defb	3,7
+
+; ------------------------------------------------------------ 1571 driver
+; Layout (C128 ROM FR$trk$sect, as in ctools cpm.rs): 256-byte sector n
+; (0..679 side 0, 680..1359 side 1) walks the four speed zones; each zone
+; skips its reserved sectors, track = first + i / spt, sector = 5*i mod spt.
+; Zone table: reserved, size (word), first track, sectors per track.
+zones:	defb	2
+	defw	357
+	defb	1,21
+	defb	1
+	defw	133
+	defb	18,19
+	defb	0
+	defw	108
+	defb	25,18
+	defb	0
+	defw	85
+	defb	31,17
+
+; HL = 256-byte sector number -> (ftrk), (fsec), (fside) = 0 / 10h
+xlat:	xor	a
+	ld	(fside),a
+	ld	de,680
+	or	a
+	sbc	hl,de
+	jr	nc,xl1
+	add	hl,de
+	jr	xl2
+xl1:	ld	a,10h
+	ld	(fside),a
+xl2:	ld	ix,zones
+xl3:	ld	e,(ix+0)		; skip the zone's reserved sectors
+	ld	d,0
+	add	hl,de
+	ld	e,(ix+1)
+	ld	d,(ix+2)
+	or	a
+	sbc	hl,de
+	jr	c,xl4
+	ld	de,5
+	add	ix,de
+	jr	xl3
+xl4:	add	hl,de			; HL = index inside the zone
+	ld	a,(ix+3)
+	ld	(ftrk),a
+	ld	e,(ix+4)
+	ld	d,0
+xl5:	or	a			; track = first + i / spt
+	sbc	hl,de
+	jr	c,xl6
+	ld	a,(ftrk)
+	inc	a
+	ld	(ftrk),a
+	jr	xl5
+xl6:	add	hl,de			; L = i mod spt
+	ld	a,l
+	add	a,a
+	add	a,a
+	add	a,l			; 5 * (i mod spt)
+xl7:	sub	e
+	jr	nc,xl7
+	add	a,e
+	ld	(fsec),a
+	ld	a,(fside)		; side 1: optional track bias (0 = C128 style:
+	or	a			; tracks 1..35 plus the side bit)
+	ret	z
+	ld	a,(s2add)
+	ld	hl,ftrk
+	add	a,(hl)
+	ld	(hl),a
+	ret
+
+; SELDSK E: - on login (E bit 0 = 0) inquire the disk and read its boot sector
+sel71:	ld	(curdsk),a
+	bit	0,e
+	jr	nz,sel72
+	ld	(savsp),sp
+	ld	sp,fstack
+	call	f71log
+	ld	sp,(savsp)
+	ld	hl,0
+	ret	c
+sel72:	ld	hl,dph4
+	ret
+
+; C128 login: track 1 sector 0 starts with "CBM" on C128 CP/M disks, and its
+; last byte is 0FFh on double sided ones (cxdisk login$154X / FR$check$CBM)
+f71log:	call	busfree
+	call	finq
+	ret	c
+	ld	a,1
+	ld	(ftrk),a
+	xor	a
+	ld	(fsec),a
+	ld	(fside),a
+	call	fread1
+	or	a
+	jr	nz,fl9
+	ld	hl,f71buf
+	ld	a,(hl)
+	cp	'C'
+	jr	nz,fl9
+	inc	hl
+	ld	a,(hl)
+	cp	'B'
+	jr	nz,fl9
+	inc	hl
+	ld	a,(hl)
+	cp	'M'
+	jr	nz,fl9
+	ld	a,(f71buf+255)
+	inc	a
+	ld	hl,dpbds
+	jr	z,fl1
+	ld	hl,dpbss
+fl1:	ld	de,dpb4
+	ld	bc,17
+	ldir
+	or	a
+	ret
+fl9:	scf
+	ret
+
+; READ / WRITE one 1 KB CP/M sector: four 256-byte GCR sectors.
+; Returns A = 0 ok, 1 error, 2 write protected.
+f71rd:	xor	a
+	jr	f71io
+f71wr:	ld	a,2
+f71io:	ld	(fop),a
+	ld	(savsp),sp
+	ld	sp,fstack
+	ld	hl,(dmaadr)
+	ld	(fdma),hl
+	ld	hl,(curtrk)
+	add	hl,hl
+	add	hl,hl
+	ld	(fnr),hl
+	ld	a,4
+	ld	(fcnt),a
+fi1:	ld	a,(fop)
+	or	a
+	call	nz,fromdma		; write: DMA -> f71buf
+	ld	hl,(fnr)
+	call	xlat
+	ld	a,3
+	ld	(ftry),a
+fi2:	ld	a,(fop)
+	or	a
+	jr	nz,fi3
+	call	fread1
+	jr	fi4
+fi3:	call	fwrite1
+fi4:	or	a
+	jr	z,fi5
+	inc	a			; timeout (0FFh): no write-protect check
+	jr	z,fi6
+	ld	a,(fstat)
+	and	0Fh
+	cp	08h			; write protected
+	ld	a,2
+	jr	z,fiex
+fi6:	call	finq			; disk changed (0Bh) or error: inquire, retry
+	ld	hl,ftry
+	dec	(hl)
+	jr	nz,fi2
+	ld	a,1
+	jr	fiex
+fi5:	ld	a,(fop)
+	or	a
+	call	z,todma			; read: f71buf -> DMA
+	ld	hl,(fnr)
+	inc	hl
+	ld	(fnr),hl
+	ld	hl,fcnt
+	dec	(hl)
+	jr	nz,fi1
+	xor	a
+fiex:	ld	sp,(savsp)
+	ret
+
+; f71buf <-> 256 bytes at (fdma) in the DMA bank; advances fdma
+todma:	ld	a,(dmabnk)
+	out	(BANKP),a
+	ld	hl,f71buf
+	ld	de,(fdma)
+	ld	bc,256
+	ldir
+	ld	(fdma),de
+	jr	dmaend
+fromdma: ld	a,(dmabnk)
+	out	(BANKP),a
+	ld	hl,(fdma)
+	ld	de,f71buf
+	ld	bc,256
+	ldir
+	ld	(fdma),hl
+dmaend:	ld	a,(curbnk)
+	out	(BANKP),a
+	ret
+
+; build and send the burst command "U0" cmd+side trk sec 1 (A = 0 read, 2 write)
+fcmdsend: ld	hl,fside
+	or	(hl)
+	ld	(bbuf+2),a
+	ld	a,'U'
+	ld	(bbuf),a
+	ld	a,'0'
+	ld	(bbuf+1),a
+	ld	a,(ftrk)
+	ld	(bbuf+3),a
+	ld	a,(fsec)
+	ld	(bbuf+4),a
+	ld	a,1
+	ld	(bbuf+5),a
+	ld	hl,bbuf
+	ld	b,6
+	jp	bsend
+
+; burst-read (ftrk, fsec, fside) into f71buf: A = 0 ok, status, or 0FFh timeout
+fread1:	xor	a
+	call	fcmdsend
+	jr	c,fto
+	call	ctog			; clock out the status byte
+	call	fsget
+	jr	c,fto
+	ld	(fstat),a
+	and	0Eh
+	jr	nz,ferr
+	ld	hl,f71buf
+	ld	b,0
+fr2:	call	ctog			; one CLK toggle per data byte
+	call	fsget
+	jr	c,fto
+	ld	(hl),a
+	inc	hl
+	djnz	fr2
+	call	busfree
+	xor	a
+	ret
+ferr:	call	busfree
+	ld	a,(fstat)
+	ret
+fto:	call	busfree
+	ld	a,0FFh
+	ld	(fstat),a
+	ret
+
+; burst-write f71buf (cxdisk wr$1571$data): the drive toggles CLK for each
+; byte, we answer with the byte on the fast serial port; then we pull CLK
+; low and the drive returns the status byte
+fwrite1: ld	a,2
+	call	fcmdsend
+	jr	c,fto
+	ld	hl,f71buf
+	ld	b,0
+	ld	c,0			; CLK state we last saw (released)
+fw1:	ld	a,c
+	xor	IECCLK
+	ld	c,a
+	push	bc
+	ld	b,IECCLK
+	call	waitlong
+	pop	bc
+	jr	c,fto
+	ld	a,(hl)
+	out	(FSDAT),a
+	inc	hl
+fw2:	in	a,(FSST)
+	and	2
+	jr	nz,fw2
+	djnz	fw1
+	ld	a,2			; reset the receiver for the status
+	out	(FSST),a
+	ld	a,IECCLK
+	call	setb
+	call	fsget
+	jr	c,fto
+	ld	(fstat),a
+	call	busfree
+	ld	a,(fstat)
+	and	0Eh
+	ret	z
+	ld	a,(fstat)
+	ret
+
+; Inquire Disk (U0 04): logs the disk for burst access. CY on error.
+finq:	ld	a,'U'
+	ld	(bbuf),a
+	ld	a,'0'
+	ld	(bbuf+1),a
+	ld	a,04h
+	ld	(bbuf+2),a
+	ld	hl,bbuf
+	ld	b,3
+	call	bsend
+	ret	c
+	call	ctog
+	call	fsget
+	push	af
+	call	busfree
+	pop	af
+	ret	c
+	and	0Eh
+	ret	z
+	scf
+	ret
+
+; ---- IEC host primitives (KERNAL-style, see rom/monitor.asm)
+; send a burst command (HL = bytes, B = count) to channel 15 of drive 8,
+; announcing fast serial; last byte with EOI. CY on error.
+bsend:	ld	(bptr),hl
+	ld	a,b
+	ld	(blen),a
+	ld	a,1
+	ld	(fastm),a
+	ld	a,28h			; LISTEN 8
+	call	atncmd
+	jr	c,bs9
+	ld	a,6Fh			; channel 15
+	call	sendb
+	jr	c,bs9
+	call	atnoff
+bs1:	ld	hl,(bptr)
+	ld	a,(hl)
+	inc	hl
+	ld	(bptr),hl
+	ld	(btmp),a
+	ld	a,(blen)
+	dec	a
+	ld	(blen),a
+	jr	nz,bs2
+	ld	a,1
+	ld	(eoif),a
+bs2:	ld	a,(btmp)
+	call	sendb
+	jr	c,bs9
+	ld	a,(blen)
+	or	a
+	jr	nz,bs1
+	ld	a,3Fh			; UNLISTEN (announced fast too)
+	call	atncmd
+	ld	de,50
+	call	delay
+	call	busfree
+	xor	a
+	ld	(fastm),a
+	ld	a,2			; reset the receiver
+	out	(FSST),a
+	or	a
+	ret
+bs9:	xor	a
+	ld	(fastm),a
+	call	busfree
+	scf
+	ret
+
+ctog:	push	hl
+	ld	hl,iecsh
+	ld	a,(hl)
+	xor	IECCLK
+	ld	(hl),a
+	out	(IECO),a
+	pop	hl
+	ret
+
+; wait for a fast-serial byte, up to ~4 s; A = byte, CY on timeout
+fsget:	push	hl
+	push	de
+	push	bc
+	ld	b,200
+fg0:	call	usnow
+	ld	(tstart),hl
+fg1:	in	a,(FSST)
+	rrca
+	jr	c,fg2
+	call	usnow
+	ld	de,(tstart)
+	or	a
+	sbc	hl,de
+	ld	de,20000
+	or	a
+	sbc	hl,de
+	jr	c,fg1
+	djnz	fg0
+	pop	bc
+	pop	de
+	pop	hl
+	scf
+	ret
+fg2:	in	a,(FSDAT)
+	pop	bc
+	pop	de
+	pop	hl
+	or	a
+	ret
+
+setb:	push	hl
+	ld	hl,iecsh
+	or	(hl)
+	ld	(hl),a
+	out	(IECO),a
+	pop	hl
+	ret
+clrb:	push	hl
+	cpl
+	ld	hl,iecsh
+	and	(hl)
+	ld	(hl),a
+	out	(IECO),a
+	pop	hl
+	ret
+busfree: xor	a
+	ld	(iecsh),a
+	out	(IECO),a
+	ret
+
+usnow:	in	a,(USL)
+	ld	l,a
+	in	a,(USH)
+	ld	h,a
+	ret
+
+delay:	push	bc
+	push	hl
+	call	usnow
+	ld	(tstart),hl
+dy1:	call	usnow
+	ld	bc,(tstart)
+	or	a
+	sbc	hl,bc
+	or	a
+	sbc	hl,de
+	jr	c,dy1
+	pop	hl
+	pop	bc
+	ret
+
+; wait until (IECI and B) = C, at most DE microseconds; CY on timeout
+waitl:	push	hl
+	call	usnow
+	ld	(tstart),hl
+wl1:	in	a,(IECI)
+	and	b
+	cp	c
+	jr	z,wl2
+	call	usnow
+	push	bc
+	ld	bc,(tstart)
+	or	a
+	sbc	hl,bc
+	or	a
+	sbc	hl,de
+	pop	bc
+	jr	c,wl1
+	pop	hl
+	scf
+	ret
+wl2:	pop	hl
+	or	a
+	ret
+
+; same, up to ~10 s
+waitlong: push	hl
+	push	de
+	ld	l,200
+wg1:	ld	de,50000
+	call	waitl
+	jr	nc,wg2
+	dec	l
+	jr	nz,wg1
+	pop	de
+	pop	hl
+	scf
+	ret
+wg2:	pop	de
+	pop	hl
+	or	a
+	ret
+
+; A = command under ATN; with (fastm) set announce a fast host first
+; ($FF on the SRQ fast serial port, C128 KERNAL list1)
+atncmd:	push	af
+	ld	a,(fastm)
+	or	a
+	jr	z,ac0
+	ld	a,(iecsh)
+	and	IECATN
+	jr	nz,ac0
+	ld	a,0FFh
+	out	(FSDAT),a
+	ld	de,0
+acw:	in	a,(FSST)
+	and	2
+	jr	z,acw2
+	inc	de
+	ld	a,d
+	cp	40h
+	jr	c,acw
+acw2:	ld	de,100
+	call	delay
+	ld	a,2
+	out	(FSST),a
+ac0:	xor	a
+	ld	(eoif),a
+	ld	a,IECDAT
+	call	clrb
+	ld	a,IECATN+IECCLK
+	call	setb
+	ld	b,IECDAT		; a device answers by pulling DATA
+	ld	c,IECDAT
+	ld	de,2000
+	call	waitl
+	jr	c,ac9
+	pop	af
+	jp	sendb
+ac9:	pop	af
+	call	busfree
+	scf
+	ret
+
+atnoff:	ld	a,IECATN
+	jp	clrb
+
+; send byte A (EOI if (eoif) <> 0); CY on error. Leaves CLK asserted.
+sendb:	ld	(txb),a
+	ld	a,IECCLK
+	call	clrb
+	ld	b,IECDAT		; wait until every listener is ready
+	ld	c,0
+	call	waitlong
+	ret	c
+	ld	a,(eoif)
+	or	a
+	jr	z,sb2
+	ld	b,IECDAT		; EOI: listener acknowledges with a DATA pulse
+	ld	c,IECDAT
+	ld	de,2000
+	call	waitl
+	ret	c
+	ld	c,0
+	call	waitl
+	ret	c
+sb2:	ld	a,IECCLK
+	call	setb
+	ld	a,8
+	ld	(bitn),a
+sb3:	ld	a,(txb)
+	rrca
+	ld	(txb),a
+	ld	a,IECDAT
+	jr	c,sb4
+	call	setb
+	jr	sb5
+sb4:	call	clrb
+sb5:	ld	de,40
+	call	delay
+	ld	a,IECCLK
+	call	clrb
+	ld	de,40
+	call	delay
+	ld	a,IECCLK
+	call	setb
+	ld	a,IECDAT
+	call	clrb
+	ld	hl,bitn
+	dec	(hl)
+	jr	nz,sb3
+	ld	b,IECDAT		; listener accepts the byte by pulling DATA
+	ld	c,IECDAT
+	ld	de,2000
+	jp	waitl
 
 ; ------------------------------------------------------------ character devices
 devtbl:	ld	hl,devtab
@@ -1183,7 +1800,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.1 (banked, 4 drives)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.2 (banked; A-D images, E: 1571 on IEC 8)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -1247,6 +1864,31 @@ ktime:	defb	0
 kdelay:	defb	35
 kprev:	defs	8,0FFh
 kcur:	defs	8,0FFh
+; 1571 / IEC
+iecsh:	defb	0
+eoif:	defb	0
+txb:	defb	0
+bitn:	defb	0
+tstart:	defw	0
+fastm:	defb	0
+bptr:	defw	0
+blen:	defb	0
+btmp:	defb	0
+bbuf:	defs	8,0
+ftrk:	defb	0
+fsec:	defb	0
+fside:	defb	0
+fstat:	defb	0
+ftry:	defb	0
+fop:	defb	0
+fcnt:	defb	0
+fnr:	defw	0
+fdma:	defw	0
+s2add:	defb	0			; side 1 track bias (0: tracks 1..35 + side bit)
+savsp:	defw	0
+f71buf:	defs	256,0
+	defs	64,0			; disk I/O stack
+fstack:
 	defs	64,0			; boot stack
 bstack:
 biosend:
