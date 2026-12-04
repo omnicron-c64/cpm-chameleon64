@@ -46,6 +46,13 @@ for f in CCP.COM DATE.COM DEVICE.COM DIR.COM DUMP.COM ED.COM ERASE.COM GENCOM.CO
          HELP.HLP PATCH.COM PIP.COM PUT.COM RENAME.COM SAVE.COM SET.COM SETDEF.COM SHOW.COM SUBMIT.COM TYPE.COM; do
   cpmcp -f chameleon8m $IMG $DRI/$f 0:$f
 done
+# our own utilities (util/*.asm -> .COM)
+for a in $C/util/*.asm; do
+  n=$(basename $a .asm | tr a-z A-Z)
+  out=$(z80asm -o $OUT/$n.COM $a 2>&1)
+  if [ -n "$out" ]; then echo "$out"; exit 1; fi
+  cpmcp -f chameleon8m $IMG $OUT/$n.COM 0:$n.COM
+done
 cpmls -f chameleon8m -D $IMG | head -30
 ls -l $IMG
-cmp -n 19712 $IMG $OUT/CPM3.SYS && echo "boot tracks hold CPM3.SYS"
+cmp -n $(stat -c %s $OUT/CPM3.SYS) $IMG $OUT/CPM3.SYS && echo "boot tracks hold CPM3.SYS"
