@@ -77,7 +77,15 @@ constant demistify_serialdebug : std_logic := '0';
 			DBG_RDATA  : OUT STD_LOGIC_VECTOR(7 DOWNTO 0);
 			DBG_ACK    : OUT STD_LOGIC;
 			UART_RX    : IN STD_LOGIC;
-			UART_TX    : OUT STD_LOGIC
+			UART_TX    : OUT STD_LOGIC;
+			IEC_ATN_O  : OUT STD_LOGIC;
+			IEC_CLK_O  : OUT STD_LOGIC;
+			IEC_DAT_O  : OUT STD_LOGIC;
+			IEC_SRQ_O  : OUT STD_LOGIC;
+			IEC_ATN_I  : IN STD_LOGIC;
+			IEC_CLK_I  : IN STD_LOGIC;
+			IEC_DAT_I  : IN STD_LOGIC;
+			IEC_SRQ_I  : IN STD_LOGIC
 		);
 	END COMPONENT;
 

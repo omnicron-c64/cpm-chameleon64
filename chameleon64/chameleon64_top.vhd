@@ -210,6 +210,9 @@ architecture rtl of chameleon64_top is
 	signal iec_atn_out_r : std_logic;
 	signal iec_dat_out_r : std_logic;
 	signal iec_clk_out_r : std_logic;
+	signal iec_srq_in : std_logic;
+	signal iec_srq_out : std_logic;
+	signal iec_srq_out_r : std_logic;
 begin
 
 rtc_cs<='0';
@@ -273,6 +276,7 @@ rtc_cs<='0';
 			iec_clk_out_r<=iec_clk_out;
 			iec_dat_out_r<=iec_dat_out;
 			iec_atn_out_r<=iec_atn_out;
+			iec_srq_out_r<=iec_srq_out;
 		end if;
 	end process;
 
@@ -363,11 +367,11 @@ rtc_cs<='0';
 		iec_atn_out => iec_atn_out_r,
 		iec_dat_out => iec_dat_out_r,
 		iec_clk_out => iec_clk_out_r,
---			iec_srq_out : in std_logic := '1';
+iec_srq_out => iec_srq_out_r,
 		iec_atn_in => iec_atn_in,
 		iec_dat_in => iec_dat_in,
-		iec_clk_in => iec_clk_in
---			iec_srq_in => iec_srq_in	
+		iec_clk_in => iec_clk_in,
+		iec_srq_in => iec_srq_in	
 	);
 
 	rs232_rxd <= '1';
@@ -525,7 +529,15 @@ rtc_cs<='0';
 		AUDIO_L => sigma_l,
 		AUDIO_R => sigma_r,
 		UART_RX => '1',
-		UART_TX => open
+		UART_TX => open,
+		IEC_ATN_O => iec_atn_out,
+		IEC_CLK_O => iec_clk_out,
+		IEC_DAT_O => iec_dat_out,
+		IEC_SRQ_O => iec_srq_out,
+		IEC_ATN_I => iec_atn_in,
+		IEC_CLK_I => iec_clk_in,
+		IEC_DAT_I => iec_dat_in,
+		IEC_SRQ_I => iec_srq_in
 	);
 	
 	-- Track OSD visibility: same decode as the guest's osd.v (0x40 off / 0x41 on, on SS3).
@@ -560,9 +572,7 @@ rtc_cs<='0';
 	led_red <= not guest_led;
 
 	-- Safe defaults if we haven't connected the IEC signals.
-	iec_atn_out<='1';
-	iec_dat_out<='1';
-	iec_clk_out<='1';
+	-- IEC lines are driven by the CP/M guest
 	
 	-- invert sync for Chameleon V1 hardware
 	

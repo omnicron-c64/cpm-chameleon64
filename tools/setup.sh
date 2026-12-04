@@ -31,6 +31,7 @@ set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) "cpm_chamel
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) chameleon_usb.vhd]
 EOF
 ln -sfn ../rtl chameleon64/rtl
+python3 $S/tools/patch_iec.py
 
 # --- guest RTL
 cp $S/rtl/*.sv $S/rtl/*.v rtl/
@@ -60,7 +61,8 @@ cp $S/tools/*.py tools/
 cp $S/rom/*.asm rom/
 cp $S/ARCHITECTURE.md .
 python3 tools/mkfont.py /usr/share/consolefonts/Lat15-VGA16.psf.gz rtl/font8x16.hex
-z80asm -o rom/monitor.bin rom/monitor.asm
+z80asm -l/tmp/monitor.lst -o rom/monitor.bin rom/monitor.asm > /tmp/z80asm.out 2>&1 || true
+if [ -s /tmp/z80asm.out ]; then cat /tmp/z80asm.out; echo 'monitor: assembler reported problems'; exit 1; fi
 python3 tools/bin2hex.py rom/monitor.bin rtl/bootrom.hex 4096
 
 # --- OSD config string length must match CONF_LEN

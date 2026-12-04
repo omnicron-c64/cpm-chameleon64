@@ -41,7 +41,16 @@ module cpm_mist_top (
 	output  [7:0] DBG_RDATA,
 	output        DBG_ACK,
 	input         UART_RX,
-	output        UART_TX
+	output        UART_TX,
+	// IEC bus (Chameleon breakout cable): outputs '0' pull the line low, inputs are line levels
+	output        IEC_ATN_O,
+	output        IEC_CLK_O,
+	output        IEC_DAT_O,
+	output        IEC_SRQ_O,
+	input         IEC_ATN_I,
+	input         IEC_CLK_I,
+	input         IEC_DAT_I,
+	input         IEC_SRQ_I
 );
 
 assign AUDIO_L = 1'b0;
@@ -344,6 +353,86 @@ dpram #(.AW(9), .DW(8)) dbuf (
 	.b_addr(sd_buff_addr[8:0]), .b_din(sd_buff_dout), .b_we(sd_buff_wr && dbusy && !dwrite), .b_q(sd_buff_din)
 );
 
+// ------------------------------------------------------------------ IEC bus
+// Port $C0: bit0 ATN, bit1 CLK, bit2 DATA, bit3 SRQ - 1 = pull the line low.
+// Port $C1: same bits, 1 = line is low (asserted); synchronised.
+// Ports $C2/$C3: free-running microsecond counter (read $C2 first, it latches $C3).
+// Fast serial (SRQ clock, DATA bits, MSB first, sampled on SRQ rising edge):
+//   $C4 read: bit0 byte received, bit1 transmitting, bit2 overrun
+//   $C4 write: bit1 = reset receiver (bit count, flags)
+//   $C5 read: received byte (clears bit0); write: send byte (receiver ignores our own clock)
+//   $C6 write: transmit half-bit time in microseconds (default 4)
+reg  [3:0] iec_out = 0;           // ATN, CLK, DATA, SRQ asserted by software
+reg  [3:0] iec_s1 = 4'hf, iec_s2 = 4'hf;
+always @(posedge clk_sys) begin
+	iec_s1 <= {IEC_SRQ_I, IEC_DAT_I, IEC_CLK_I, IEC_ATN_I};
+	iec_s2 <= iec_s1;
+end
+wire [3:0] iec_low = ~iec_s2;    // 1 = line low
+
+// microsecond timer: 50.4 MHz / 50 (1.008 us per tick)
+reg  [5:0] us_pre = 0;
+reg [15:0] us_cnt = 0;
+reg [15:0] us_lat = 0;
+wire       us_tick = (us_pre == 6'd49);
+always @(posedge clk_sys) begin
+	us_pre <= us_tick ? 6'd0 : us_pre + 1'd1;
+	if (us_tick) us_cnt <= us_cnt + 1'd1;
+end
+
+// fast serial
+reg  [7:0] fs_rx_sh = 0, fs_rx = 0, fs_tx_sh = 0, fs_tx_byte = 0;
+reg  [2:0] fs_rx_cnt = 0;
+reg  [4:0] fs_tx_bits = 0;        // half-bits remaining (16 per byte)
+reg  [7:0] fs_half = 8'd4, fs_tcnt = 0;
+reg        fs_ready = 0, fs_over = 0;
+reg        fs_srq_o = 0, fs_dat_o = 0;   // 1 = pull low
+reg        fs_tx_go = 0, fs_clr = 0, fs_rd_ack = 0;
+reg        srq_prev = 0;
+wire       fs_txing = (fs_tx_bits != 0);
+
+always @(posedge clk_sys) begin
+	srq_prev <= iec_low[3];
+	// receiver: DATA sampled on the SRQ rising edge (line going from low to high)
+	if (srq_prev && !iec_low[3] && !fs_txing) begin
+		fs_rx_sh <= {fs_rx_sh[6:0], !iec_low[2]};
+		fs_rx_cnt <= fs_rx_cnt + 1'd1;
+		if (fs_rx_cnt == 3'd7) begin
+			fs_rx    <= {fs_rx_sh[6:0], !iec_low[2]};
+			fs_over  <= fs_ready;
+			fs_ready <= 1;
+		end
+	end
+	if (fs_rd_ack) fs_ready <= 0;
+	if (fs_clr) begin fs_rx_cnt <= 0; fs_ready <= 0; fs_over <= 0; end
+
+	// transmitter: per bit, SRQ low + DATA set for one half, SRQ high for the other (MSB first)
+	if (fs_tx_go && !fs_txing) begin
+		fs_tx_sh <= fs_tx_byte; fs_tx_bits <= 5'd16; fs_tcnt <= 0;
+		fs_srq_o <= 1; fs_dat_o <= !fs_tx_byte[7];
+	end else if (fs_txing && us_tick) begin
+		if (fs_tcnt + 1'd1 >= fs_half) begin
+			fs_tcnt <= 0;
+			fs_tx_bits <= fs_tx_bits - 1'd1;
+			// count is even during a low half, odd during a high half
+			if (!fs_tx_bits[0]) begin             // low half done: release SRQ (data valid)
+				fs_srq_o <= 0;
+			end else if (fs_tx_bits != 5'd1) begin // high half done: next bit, SRQ low, new data
+				fs_tx_sh <= {fs_tx_sh[6:0], 1'b0};
+				fs_srq_o <= 1; fs_dat_o <= !fs_tx_sh[6];
+			end else begin                        // last high half done: release everything
+				fs_srq_o <= 0; fs_dat_o <= 0;
+			end
+		end else
+			fs_tcnt <= fs_tcnt + 1'd1;
+	end
+end
+
+assign IEC_ATN_O = ~iec_out[0];
+assign IEC_CLK_O = ~iec_out[1];
+assign IEC_DAT_O = ~(iec_out[2] | fs_dat_o);
+assign IEC_SRQ_O = ~(iec_out[3] | fs_srq_o);
+
 // ------------------------------------------------------------------ I/O bus
 wire io_cyc = !iorq_n && m1_n;
 wire io_rd  = io_cyc && !rd_n;
@@ -372,6 +461,12 @@ always @(*) begin
 		8'hB8: io_q = dsize[7:0];
 		8'hB9: io_q = dsize[15:8];
 		8'hBA: io_q = dsize[23:16];
+		8'hC0: io_q = {4'h0, iec_out};
+		8'hC1: io_q = {4'h0, iec_low};
+		8'hC2: io_q = us_lat[7:0];
+		8'hC3: io_q = us_lat[15:8];
+		8'hC4: io_q = {5'd0, fs_over, fs_txing, fs_ready};
+		8'hC5: io_q = fs_rx;
 		default: io_q = 8'hFF;
 	endcase
 end
@@ -385,7 +480,11 @@ always @(posedge clk_sys) begin
 	io_wr_d <= io_wr;
 	t_we    <= 0;
 	dbuf_we <= 0;
+	fs_tx_go  <= 0;
+	fs_clr    <= 0;
+	fs_rd_ack <= 0;
 	if (io_rd) last_rd_port <= A[7:0];
+	if (io_rd && !io_rd_d && A[7:0] == 8'hC2) us_lat <= us_cnt;   // both bytes from one instant
 
 	if (vblank_pulse) tick <= tick + 1'd1;     // 70 Hz frame counter
 
@@ -401,6 +500,7 @@ always @(posedge clk_sys) begin
 		vctrl   <= 4'b0101;
 		blk_cmd <= 0;
 		led     <= 0;
+		iec_out <= 0;                  // release the IEC bus
 	end else begin
 		// ---- I/O writes (first clock of the cycle)
 		if (io_wr_start) begin
@@ -436,6 +536,10 @@ always @(posedge clk_sys) begin
 				8'hB6: dptr <= 0;
 				8'hB7: begin dbuf_wdata <= cpu_do; dbuf_we <= 1; end
 				8'hF0: led <= cpu_do[0];
+				8'hC0: iec_out <= cpu_do[3:0];
+				8'hC4: fs_clr <= cpu_do[1];
+				8'hC5: begin fs_tx_byte <= cpu_do; fs_tx_go <= 1; end
+				8'hC6: fs_half <= cpu_do;
 				default: ;
 			endcase
 		end
@@ -449,6 +553,7 @@ always @(posedge clk_sys) begin
 				8'h82: vaddr <= vaddr + 1'd1;
 				8'h91: if (!kf_empty) kf_rd <= kf_rd + 1'd1;
 				8'hB7: dptr <= dptr + 1'd1;
+				8'hC5: fs_rd_ack <= 1;
 				default: ;
 			endcase
 		end

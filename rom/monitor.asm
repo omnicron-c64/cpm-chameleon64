@@ -78,9 +78,17 @@ prompt:	ld	hl,s_prompt
 	jr	z,prompt
 	inc	hl
 	ld	(argp),hl
+	cp	'@'
+	jp	z,c_dos
+	cp	'$'
+	jp	z,c_dir
 	and	0DFh			; upper case
 	cp	'D'
 	jp	z,c_dump
+	cp	'E'
+	jp	z,c_errch
+	cp	'J'
+	jp	z,c_lines
 	cp	'M'
 	jp	z,c_mod
 	cp	'G'
@@ -102,6 +110,444 @@ prompt:	ld	hl,s_prompt
 	ld	hl,s_what
 	call	puts
 	jr	prompt
+
+; ------------------------------------------------------------ IEC bus (host side)
+; Port $C0 out: bit0 ATN, bit1 CLK, bit2 DATA, bit3 SRQ (1 = pull low)
+; Port $C1 in : same bits, 1 = line low.  $C2/$C3: microseconds (read $C2 first).
+IECO:	equ	0C0h
+IECI:	equ	0C1h
+USL:	equ	0C2h
+USH:	equ	0C3h
+IECATN:	equ	1
+IECCLK:	equ	2
+IECDAT:	equ	4
+iecsh:	equ	VARS+130		; shadow of port $C0
+eoif:	equ	VARS+131		; EOI seen / to send
+txb:	equ	VARS+132
+rxb:	equ	VARS+133
+bitn:	equ	VARS+134
+tstart:	equ	VARS+136		; word
+iecdev:	equ	VARS+138
+lnum:	equ	VARS+140		; word
+
+; J - show the IEC line levels
+c_lines: ld	hl,s_lines
+	call	puts
+	in	a,(IECI)
+	ld	c,a
+	ld	hl,s_lnames
+	ld	b,4
+cl1:	ld	a,' '
+	call	putc
+	call	puts			; name (zero terminated)
+	inc	hl
+	ld	a,'='
+	call	putc
+	ld	a,'H'
+	bit	0,c
+	jr	z,cl2
+	ld	a,'L'
+cl2:	call	putc
+	srl	c
+	djnz	cl1
+	jp	prompt
+
+; E [dev] - read the error channel
+c_errch: call	getdev
+	call	errch
+	jp	prompt
+
+; @ command - send a DOS command to channel 15, then show the status
+c_dos:	ld	a,8
+	ld	(iecdev),a
+	call	skipsp
+	ld	a,(iecdev)
+	or	20h			; LISTEN
+	call	atncmd
+	jp	c,iecerr
+	ld	a,6Fh			; secondary 15
+	call	sendb
+	jp	c,iecerr
+	call	atnoff
+	ld	hl,(argp)
+cd_1:	ld	a,(hl)
+	or	a
+	jr	z,cd_2
+	inc	hl
+	ld	b,a
+	ld	a,(hl)			; last character goes with EOI
+	or	a
+	ld	a,0
+	jr	nz,cd_1a
+	inc	a
+cd_1a:	ld	(eoif),a
+	ld	a,b
+	push	hl
+	call	sendb
+	pop	hl
+	jp	c,iecerr
+	jr	cd_1
+cd_2:	call	unlisten
+	call	errch
+	jp	prompt
+
+; $ - directory of device 8
+c_dir:	ld	a,8
+	ld	(iecdev),a
+	or	20h
+	call	atncmd			; LISTEN 8
+	jp	c,iecerr
+	ld	a,0F0h			; OPEN channel 0
+	call	sendb
+	jp	c,iecerr
+	call	atnoff
+	ld	a,1
+	ld	(eoif),a
+	ld	a,'$'
+	call	sendb
+	jp	c,iecerr
+	call	unlisten
+	ld	a,(iecdev)
+	or	40h
+	call	atncmd			; TALK 8
+	jp	c,iecerr
+	ld	a,60h			; channel 0
+	call	sendb
+	jp	c,iecerr
+	call	turn
+	jp	c,iecerr
+	call	recvb			; load address
+	jp	c,iecerr
+	call	recvb
+	jp	c,iecerr
+dl_ln:	ld	a,(eoif)
+	or	a
+	jr	nz,dl_end
+	call	recvb			; link
+	jp	c,iecerr
+	ld	c,a
+	call	recvb
+	jp	c,iecerr
+	or	c
+	jr	z,dl_end		; link 0: end of listing
+	ld	a,(eoif)
+	or	a
+	jr	nz,dl_end
+	call	recvb			; blocks
+	jp	c,iecerr
+	ld	(lnum),a
+	call	recvb
+	jp	c,iecerr
+	ld	(lnum+1),a
+	call	crlf
+	ld	hl,(lnum)
+	call	pdec
+	ld	a,' '
+	call	putc
+dl_ch:	call	recvb
+	jp	c,iecerr
+	or	a
+	jr	z,dl_ln
+	call	putc
+	ld	a,(eoif)
+	or	a
+	jr	z,dl_ch
+dl_end:	call	untalk
+	ld	a,(iecdev)
+	or	20h
+	call	atncmd			; LISTEN, CLOSE 0, UNLISTEN
+	jp	c,iecerr
+	ld	a,0E0h
+	call	sendb
+	call	unlisten
+	jp	prompt
+
+iecerr:	call	busfree
+	ld	hl,s_iecerr
+	call	puts
+	jp	prompt
+
+getdev:	ld	a,8
+	ld	(iecdev),a
+	call	gethex
+	ret	c
+	ld	a,l
+	ld	(iecdev),a
+	ret
+
+; read the error channel of (iecdev) and print it
+errch:	ld	a,(iecdev)
+	or	40h			; TALK
+	call	atncmd
+	jr	c,ec_np
+	ld	a,6Fh			; secondary 15
+	call	sendb
+	jr	c,ec_np
+	call	turn
+	jr	c,ec_np
+	call	crlf
+ec1:	call	recvb
+	jr	c,ec_np
+	cp	0Dh
+	jr	z,ec2
+	call	putc
+ec2:	ld	a,(eoif)
+	or	a
+	jr	z,ec1
+	jp	untalk
+ec_np:	call	busfree
+	ld	hl,s_iecerr
+	jp	puts
+
+; ---- bus primitives
+setb:	push	hl			; assert (pull low) bits in A
+	ld	hl,iecsh
+	or	(hl)
+	ld	(hl),a
+	out	(IECO),a
+	pop	hl
+	ret
+clrb:	push	hl			; release bits in A
+	cpl
+	ld	hl,iecsh
+	and	(hl)
+	ld	(hl),a
+	out	(IECO),a
+	pop	hl
+	ret
+busfree: xor	a
+	ld	(iecsh),a
+	out	(IECO),a
+	ret
+
+usnow:	in	a,(USL)			; HL = microsecond counter
+	ld	l,a
+	in	a,(USH)
+	ld	h,a
+	ret
+
+; wait DE microseconds
+delay:	push	bc
+	push	hl
+	call	usnow
+	ld	(tstart),hl
+dy1:	call	usnow
+	ld	bc,(tstart)
+	or	a
+	sbc	hl,bc
+	or	a
+	sbc	hl,de
+	jr	c,dy1
+	pop	hl
+	pop	bc
+	ret
+
+; wait until (IECI and B) = C, at most DE microseconds; CY on timeout
+waitl:	push	hl
+	call	usnow
+	ld	(tstart),hl
+wl1:	in	a,(IECI)
+	and	b
+	cp	c
+	jr	z,wl_ok
+	call	usnow
+	push	bc
+	ld	bc,(tstart)
+	or	a
+	sbc	hl,bc
+	or	a
+	sbc	hl,de
+	pop	bc
+	jr	c,wl1
+	pop	hl
+	scf
+	ret
+wl_ok:	pop	hl
+	or	a
+	ret
+
+; same, up to ~10 s (device busy, e.g. reading the directory)
+waitlong: push	hl
+	ld	l,200
+wg1:	push	de
+	ld	de,50000
+	call	waitl
+	pop	de
+	jr	nc,wg2
+	dec	l
+	jr	nz,wg1
+	pop	hl
+	scf
+	ret
+wg2:	pop	hl
+	or	a
+	ret
+
+; A = command byte sent under ATN (LISTEN/TALK/UNLISTEN/UNTALK + device)
+atncmd:	push	af
+	xor	a
+	ld	(eoif),a
+	ld	a,IECDAT
+	call	clrb
+	ld	a,IECATN+IECCLK
+	call	setb
+	ld	b,IECDAT			; a device answers by pulling DATA
+	ld	c,IECDAT
+	ld	de,2000
+	call	waitl
+	jr	c,ac_np
+	pop	af
+	jp	sendb
+ac_np:	pop	af
+	call	busfree
+	scf
+	ret
+
+; release ATN after LISTEN + secondary (we keep CLK as talker)
+atnoff:	ld	a,IECATN
+	jp	clrb
+
+; send byte A (EOI if (eoif) <> 0); CY on error.  Leaves CLK asserted.
+sendb:	ld	(txb),a
+	ld	a,IECCLK			; ready to send
+	call	clrb
+	ld	b,IECDAT			; wait until every listener is ready (DATA released)
+	ld	c,0
+	call	waitlong
+	ret	c
+	ld	a,(eoif)
+	or	a
+	jr	z,sb2
+	ld	b,IECDAT			; EOI: listener acknowledges with a DATA pulse
+	ld	c,IECDAT
+	ld	de,2000
+	call	waitl
+	ret	c
+	ld	c,0
+	call	waitl
+	ret	c
+sb2:	ld	a,IECCLK
+	call	setb
+	ld	a,8
+	ld	(bitn),a
+sb3:	ld	a,(txb)
+	rrca
+	ld	(txb),a
+	ld	a,IECDAT
+	jr	c,sb4
+	call	setb			; bit 0: DATA low
+	jr	sb5
+sb4:	call	clrb			; bit 1: DATA high
+sb5:	ld	de,40
+	call	delay
+	ld	a,IECCLK			; data valid
+	call	clrb
+	ld	de,40
+	call	delay
+	ld	a,IECCLK
+	call	setb
+	ld	a,IECDAT
+	call	clrb
+	ld	hl,bitn
+	dec	(hl)
+	jr	nz,sb3
+	ld	b,IECDAT			; listener accepts the byte by pulling DATA
+	ld	c,IECDAT
+	ld	de,2000
+	jp	waitl
+
+; after TALK + secondary: become listener, the device becomes talker
+turn:	ld	a,IECDAT
+	call	setb
+	ld	a,IECATN
+	call	clrb
+	ld	a,IECCLK
+	call	clrb
+	ld	b,IECCLK			; talker takes CLK
+	ld	c,IECCLK
+	ld	de,5000
+	jp	waitl
+
+; receive a byte into A; (eoif) = 1 if it was the last one; CY on error
+recvb:	xor	a
+	ld	(eoif),a
+	ld	b,IECCLK			; talker ready: CLK released
+	ld	c,0
+	call	waitlong
+	ret	c
+	ld	a,IECDAT			; we are ready
+	call	clrb
+	ld	b,IECCLK
+	ld	c,IECCLK
+	ld	de,250
+	call	waitl
+	jr	nc,rb2
+	ld	a,1			; no CLK within 200 us: EOI
+	ld	(eoif),a
+	ld	a,IECDAT
+	call	setb
+	ld	de,70
+	call	delay
+	ld	a,IECDAT
+	call	clrb
+	ld	b,IECCLK
+	ld	c,IECCLK
+	call	waitlong
+	ret	c
+rb2:	ld	a,8
+	ld	(bitn),a
+rb3:	ld	b,IECCLK			; data valid when CLK is released
+	ld	c,0
+	ld	de,2000
+	call	waitl
+	ret	c
+	in	a,(IECI)
+	and	IECDAT
+	sub	1			; CY = DATA high = bit 1
+	ld	a,(rxb)
+	rra
+	ld	(rxb),a
+	ld	b,IECCLK
+	ld	c,IECCLK
+	ld	de,2000
+	call	waitl
+	ret	c
+	ld	hl,bitn
+	dec	(hl)
+	jr	nz,rb3
+	ld	a,IECDAT			; acknowledge the byte
+	call	setb
+	ld	a,(rxb)
+	or	a
+	ret
+
+untalk:	ld	a,5Fh
+	jr	unbus
+unlisten: ld	a,3Fh
+unbus:	call	atncmd
+	ld	de,50
+	call	delay
+	jp	busfree
+
+; HL -> decimal
+pdec:	ld	de,10000
+	call	pd1
+	ld	de,1000
+	call	pd1
+	ld	de,100
+	call	pd1
+	ld	de,10
+	call	pd1
+	ld	a,l
+	add	a,'0'
+	jp	putc
+pd1:	ld	a,'0'-1
+pd2:	inc	a
+	or	a
+	sbc	hl,de
+	jr	nc,pd2
+	add	hl,de
+	jp	putc
 
 ; ------------------------------------------------------------ commands
 c_help:	ld	hl,s_help
@@ -1013,6 +1459,9 @@ s_ok:	defb	0Dh,0Ah,"ok",0
 s_keys:	defb	0Dh,0Ah,"Key test: press keys, ESC / RUN-STOP to exit",0
 s_boot:	defb	0Dh,0Ah,"Booting CP/M 3 from drive A...",0Dh,0Ah,0
 s_nosys: defb	0Dh,0Ah,"no CP/M system on drive A",0
+s_lines: defb	0Dh,0Ah,"IEC:",0
+s_lnames: defb	"ATN",0,"CLK",0,"DAT",0,"SRQ",0
+s_iecerr: defb	0Dh,0Ah,"IEC: device not present / no response",0
 s_help:	defb	0Dh,0Ah,"D [addr]        dump 256 bytes"
 	defb	0Dh,0Ah,"M addr bb ..    modify memory"
 	defb	0Dh,0Ah,"G addr          jump"
@@ -1020,7 +1469,11 @@ s_help:	defb	0Dh,0Ah,"D [addr]        dump 256 bytes"
 	defb	0Dh,0Ah,"W d lba addr    write 512-byte block"
 	defb	0Dh,0Ah,"S               disk status"
 	defb	0Dh,0Ah,"K               keyboard test"
-	defb	0Dh,0Ah,"B               boot CP/M 3 from drive A",0
+	defb	0Dh,0Ah,"B               boot CP/M 3 from drive A"
+	defb	0Dh,0Ah,"J               IEC line levels"
+	defb	0Dh,0Ah,"E [dev]         read drive error channel (default 8)"
+	defb	0Dh,0Ah,"@ text          send DOS command to drive 8"
+	defb	0Dh,0Ah,"$               directory of drive 8",0
 
 ; ------------------------------------------------------------ key tables
 ; PS/2 scan code set 2 -> ASCII, codes 00-7F
