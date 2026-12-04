@@ -21,6 +21,8 @@ module text80 (
 	output reg  [5:0] b,
 	output reg        hs,         // active low
 	output reg        vs,         // active high (400-line mode)
+	output reg        hblank,
+	output reg        vblank,
 	output reg        vblank_pulse
 );
 	// ---------------- memories ----------------
@@ -112,6 +114,8 @@ module text80 (
 
 			hs <= !(hc >= 10'd656 && hc < 10'd752);
 			vs <=  (vc >= 9'd412 && vc < 9'd414);
+			hblank <= !(hc < 10'd640);
+			vblank <= !(vc < 9'd400);
 			if (hc < 10'd640 && vc < 9'd400 && !vctrl[3] && shreg[7]) begin
 				case (color)
 					2'd1:    begin r <= 6'd0;                    g <= at_cur[3] ? 6'd36 : 6'd63; b <= 6'd8;  end

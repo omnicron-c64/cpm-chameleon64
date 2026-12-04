@@ -93,6 +93,8 @@ prompt:	ld	hl,s_prompt
 	jp	z,c_stat
 	cp	'K'
 	jp	z,c_keys
+	cp	'B'
+	jp	z,c_boot
 	cp	'H'
 	jp	z,c_help
 	cp	'?'-20h			; '?' with bit 5 cleared
@@ -259,6 +261,122 @@ ck6:	ex	(sp),hl
 	ex	(sp),hl
 	djnz	ck6
 	jr	ck1
+
+; B - boot CP/M 3: load CPM3.SYS from drive A blocks 0..63 (the reserved tracks)
+;   staging: bank 15, $1000-$8FFF (above the ROM overlay)
+;   header:  +0 resident top page, +1 resident pages, +2 banked top page,
+;            +3 banked pages, +4/5 entry; records start at +256, each part
+;            stored top-down (as DRI's CPMLDR loads it)
+STAGE:	equ	1000h
+BOUNCE:	equ	0C100h			; 128-byte bounce buffer in common RAM
+TRAMP:	equ	0C080h			; trampoline: OUT ($A0),A / JP entry
+c_boot:	ld	sp,0C200h		; stack low in common RAM, clear of CP/M
+	ld	hl,s_boot
+	call	puts
+	xor	a
+	out	(DSEL),a
+	ld	a,15
+	out	(BANK),a
+	ld	hl,STAGE
+	ld	de,0			; LBA
+cb1:	ld	a,e
+	out	(DLBA0),a
+	ld	a,d
+	out	(DLBA0+1),a
+	xor	a
+	out	(DLBA0+2),a
+	out	(DLBA0+3),a
+	ld	a,1
+	call	dcmd
+	jp	c,cb_err
+	xor	a
+	out	(DPTR),a
+	ld	c,DDATA
+	ld	b,0
+	inir
+	inir
+	inc	de
+	ld	a,e
+	cp	64
+	jr	nz,cb1
+	ld	a,(STAGE+1)		; sanity: resident length must be non-zero
+	or	a
+	jp	z,cb_bad
+	; resident part -> common memory, top-down
+	ld	hl,STAGE+256		; source
+	ld	a,(STAGE)
+	ld	d,a
+	ld	e,0			; DE = top of resident part
+	ld	a,(STAGE+1)
+	add	a,a
+	ld	b,a			; records
+cb2:	push	bc
+	ex	de,hl
+	ld	bc,-128
+	add	hl,bc
+	ex	de,hl			; DE -= 128
+	push	de
+	ld	bc,128
+	ldir				; bank 15 -> common
+	pop	de
+	pop	bc
+	djnz	cb2
+	; banked part -> bank 0, top-down, through the common bounce buffer
+	ld	a,(STAGE+3)
+	or	a
+	jr	z,cb4
+	add	a,a
+	ld	b,a
+	ld	a,(STAGE+2)
+	ld	d,a
+	ld	e,0
+cb3:	push	bc
+	ex	de,hl
+	ld	bc,-128
+	add	hl,bc
+	ex	de,hl
+	push	de
+	ld	a,15
+	out	(BANK),a
+	ld	de,BOUNCE
+	ld	bc,128
+	ldir				; bank 15 -> bounce (HL advances)
+	pop	de
+	push	hl
+	push	de
+	xor	a
+	out	(BANK),a
+	ld	hl,BOUNCE
+	ld	bc,128
+	ldir				; bounce -> bank 0
+	pop	de
+	pop	hl
+	pop	bc
+	djnz	cb3
+cb4:	ld	a,15
+	out	(BANK),a
+	ld	hl,(STAGE+4)		; entry
+	ld	(TRAMP+3),hl
+	xor	a
+	out	(BANK),a
+	ld	a,0D3h			; OUT (n),A
+	ld	(TRAMP),a
+	ld	a,ROMCTL
+	ld	(TRAMP+1),a
+	ld	a,0C3h			; JP nn
+	ld	(TRAMP+2),a
+	ld	a,1			; ROM off, bank 0 stays selected
+	jp	TRAMP
+cb_err:	ld	sp,STACK
+	xor	a
+	out	(BANK),a
+	jp	derr
+cb_bad:	ld	sp,STACK
+	xor	a
+	out	(BANK),a
+	ld	hl,s_nosys
+	call	puts
+	jp	prompt
 
 err:	ld	hl,s_err
 	call	puts
@@ -893,13 +1011,16 @@ s_err:	defb	0Dh,0Ah,"syntax error",0
 s_derr:	defb	0Dh,0Ah,"disk error (no image?)",0
 s_ok:	defb	0Dh,0Ah,"ok",0
 s_keys:	defb	0Dh,0Ah,"Key test: press keys, ESC / RUN-STOP to exit",0
+s_boot:	defb	0Dh,0Ah,"Booting CP/M 3 from drive A...",0Dh,0Ah,0
+s_nosys: defb	0Dh,0Ah,"no CP/M system on drive A",0
 s_help:	defb	0Dh,0Ah,"D [addr]        dump 256 bytes"
 	defb	0Dh,0Ah,"M addr bb ..    modify memory"
 	defb	0Dh,0Ah,"G addr          jump"
 	defb	0Dh,0Ah,"R d lba addr    read 512-byte block from drive d (0-3)"
 	defb	0Dh,0Ah,"W d lba addr    write 512-byte block"
 	defb	0Dh,0Ah,"S               disk status"
-	defb	0Dh,0Ah,"K               keyboard test",0
+	defb	0Dh,0Ah,"K               keyboard test"
+	defb	0Dh,0Ah,"B               boot CP/M 3 from drive A",0
 
 ; ------------------------------------------------------------ key tables
 ; PS/2 scan code set 2 -> ASCII, codes 00-7F

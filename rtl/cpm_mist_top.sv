@@ -296,14 +296,30 @@ reg   [7:0] t_din = 0;
 reg         t_we = 0;
 wire  [7:0] t_dout;
 wire        vblank_pulse;
+wire  [5:0] txt_r, txt_g, txt_b;
+wire        txt_hs, txt_vs, txt_hb, txt_vb;
 
 text80 video (
 	.clk(clk_sys), .pix_ce(pix_ce),
 	.a_addr(t_addr), .a_din(t_din), .a_we(t_we), .a_dout(t_dout),
 	.cursor_pos(cursor), .vctrl(vctrl), .color(status[2:1]),
-	.r(VGA_R), .g(VGA_G), .b(VGA_B), .hs(VGA_HS), .vs(VGA_VS),
+	.r(txt_r), .g(txt_g), .b(txt_b), .hs(txt_hs), .vs(txt_vs),
+	.hblank(txt_hb), .vblank(txt_vb),
 	.vblank_pulse(vblank_pulse)
 );
+
+// DeMiSTify OSD overlay (the guest has to mix the menu into its own video)
+osd #(.OSD_COLOR(3'd4), .OSD_AUTO_CE(1'b0), .USE_BLANKS(1'b1), .OUT_COLOR_DEPTH(6)) osd (
+	.clk_sys(clk_sys), .ce(pix_ce),
+	.SPI_SCK(SPI_SCK), .SPI_SS3(SPI_SS3), .SPI_DI(SPI_DI),
+	.rotate(2'b00),
+	.R_in(txt_r), .G_in(txt_g), .B_in(txt_b),
+	.HBlank(txt_hb), .VBlank(txt_vb), .HSync(txt_hs), .VSync(txt_vs),
+	.R_out(VGA_R), .G_out(VGA_G), .B_out(VGA_B),
+	.osd_enable()
+);
+assign VGA_HS = txt_hs;
+assign VGA_VS = txt_vs;
 
 // ------------------------------------------------------------------ keyboard queue
 reg  [9:0] kfifo [0:15];

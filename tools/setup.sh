@@ -35,7 +35,7 @@ ln -sfn ../rtl chameleon64/rtl
 # --- guest RTL
 cp $S/rtl/*.sv $S/rtl/*.v rtl/
 cp $C64/rtl/mist/sdram.v rtl/
-cp $C64/rtl/mist/mist-modules/user_io.v rtl/
+cp $C64/rtl/mist/mist-modules/user_io.v $C64/rtl/mist/mist-modules/osd.v rtl/
 rm -rf rtl/T80; mkdir rtl/T80
 cp /root/t80/T80*.vhd /root/t80/README rtl/T80/ 2>/dev/null || cp /root/t80/T80*.vhd rtl/T80/
 cat > project.qip <<'EOF'
@@ -46,6 +46,7 @@ set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/dpr
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/pll_cpm.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/sdram.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/user_io.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/osd.v]
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/T80/T80_Pack.vhd]
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/T80/T80_ALU.vhd]
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/T80/T80_MCode.vhd]

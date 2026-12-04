@@ -1,0 +1,51 @@
+#!/bin/bash
+# Build the CP/M Plus system disk image for the Chameleon CP/M core.
+#   bios/bios3.asm --mkspr--> BNKBIOS3.SPR --GENCPM (RunCPM)--> CPM3.SYS
+#   8 MB image: CPM3.SYS in the 2 reserved tracks, CCP.COM + DRI utilities on A:
+set -e
+C=/root/chameleon/cpm
+DRI=/root/cpm3dl/cpm3bin
+R=/root/cpmrun
+OUT=$C/disk
+mkdir -p $OUT
+
+python3 $C/tools/mkspr.py $C/bios/bios3.asm $OUT/BNKBIOS3.SPR --common
+
+# GENCPM under RunCPM: every answer is the default (see tools/gencpm_probe.sh for the dialogue)
+rm -rf $R; mkdir -p $R/A/0
+cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $R/
+cp $DRI/GENCPM.COM $DRI/RESBDOS3.SPR $DRI/BNKBDOS3.SPR $OUT/BNKBIOS3.SPR $R/A/0/
+( cd $R && { printf 'GENCPM\r'; for i in $(seq 1 120); do printf '\r'; done; } | timeout 20 ./RunCPM > gen.out 2>&1 || true )
+grep -a -E 'SPR  |GENERATION DONE|ERROR' $R/gen.out | tr -d '\r' | sed 's/^/  /'
+cp $R/A/0/CPM3.SYS $OUT/CPM3.SYS
+ls -l $OUT/CPM3.SYS
+
+# cpmtools disk definition (matches the DPB in bios3.asm)
+cat > $OUT/diskdefs <<'EOF'
+diskdef chameleon8m
+  seclen 512
+  tracks 512
+  sectrk 32
+  blocksize 4096
+  maxdir 1024
+  skew 0
+  boottrk 2
+  os 3
+end
+EOF
+IMG=$OUT/cpm3a.img
+rm -f $IMG
+# boot tracks: CPM3.SYS padded to 32 KB
+head -c 32768 /dev/zero > $OUT/boot.bin
+dd if=$OUT/CPM3.SYS of=$OUT/boot.bin conv=notrunc status=none
+cd $OUT
+DISKDEFS=$OUT/diskdefs mkfs.cpm -f chameleon8m -b boot.bin -L CPM3 $IMG 2>/dev/null || \
+  mkfs.cpm -f chameleon8m -b boot.bin $IMG
+truncate -s 8M $IMG
+for f in CCP.COM DATE.COM DEVICE.COM DIR.COM DUMP.COM ED.COM ERASE.COM GENCOM.COM GET.COM HELP.COM \
+         HELP.HLP PATCH.COM PIP.COM PUT.COM RENAME.COM SAVE.COM SET.COM SETDEF.COM SHOW.COM SUBMIT.COM TYPE.COM; do
+  cpmcp -f chameleon8m $IMG $DRI/$f 0:$f
+done
+cpmls -f chameleon8m -D $IMG | head -30
+ls -l $IMG
+cmp -n 19712 $IMG $OUT/CPM3.SYS && echo "boot tracks hold CPM3.SYS"

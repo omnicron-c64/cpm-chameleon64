@@ -6,6 +6,8 @@ cd $C || exit 1
 make BOARDS=chameleon64 firmware > fw.log 2>&1; echo "FW_EXIT=$?"
 grep -iE 'error|overflow' fw.log | head -5; ls -l firmware/controller.bin 2>/dev/null
 make BOARDS=chameleon64 BOARD=chameleon64 init > init.log 2>&1; echo "INIT_EXIT=$?"; tail -3 init.log
+# Smart recompile does not notice changed $readmemh files (ROM, font): always start clean.
+rm -rf chameleon64/db chameleon64/incremental_db chameleon64/output_files
 START=$(date +%s)
 make BOARDS=chameleon64 BOARD=chameleon64 compile > compile.log 2>&1; echo "COMPILE_EXIT=$?"
 echo "COMPILE_TIME=$(( $(date +%s) - START ))s"
