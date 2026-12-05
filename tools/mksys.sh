@@ -9,7 +9,7 @@ R=/root/cpmrun
 OUT=$C/disk
 mkdir -p $OUT
 
-python3 $C/tools/reglint.py $C/bios/bios3.asm $C/util/*.asm
+python3 $C/tools/reglint.py $C/bios/bios3.asm $C/util/*.asm $C/util/*.inc
 # splice the generated MFM format table (tools/mkmfm.py) into the BIOS
 python3 $C/tools/mkmfm.py > $OUT/mfmtab.inc
 python3 - $C/bios/bios3.asm $OUT/mfmtab.inc $OUT/bios3_gen.asm <<'PY'
@@ -59,9 +59,15 @@ done
 # our own utilities (util/*.asm -> .COM)
 for a in $C/util/*.asm; do
   n=$(basename $a .asm | tr a-z A-Z)
-  out=$(z80asm -o $OUT/$n.COM $a 2>&1)
+  out=$(cd $C/util && z80asm -o $OUT/$n.COM $(basename $a) 2>&1)
   if [ -n "$out" ]; then echo "$out"; exit 1; fi
   cpmcp -f chameleon8m $IMG $OUT/$n.COM 0:$n.COM
+done
+# disk images to write with IMGWRITE (kept outside the repo: /root/kaypro)
+for f in /root/kaypro/*.td0; do
+  [ -f "$f" ] || continue
+  n=$(basename $f .td0 | tr -d '-' | tr a-z A-Z | cut -c1-8)
+  cpmcp -f chameleon8m $IMG $f 0:$n.TD0
 done
 cpmls -f chameleon8m -D $IMG | head -30
 ls -l $IMG
