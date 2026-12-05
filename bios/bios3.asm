@@ -221,9 +221,10 @@ mvx3:	ld	a,(curbnk)
 ; ------------------------------------------------------------ disks
 seldsk:	ld	hl,0
 	ld	a,c
-	cp	4
-	jp	z,sel71			; E: = real 1571 on the IEC port
+	cp	6
 	ret	nc
+	cp	4
+	jp	nc,sel71		; E:/F: = real 1571/1581 on the IEC port
 	ld	(curdsk),a
 	ld	b,a			; is an image mounted on this drive?
 	in	a,(DCMD)
@@ -300,7 +301,7 @@ dc1:	in	a,(DCMD)
 
 read:	ld	a,(curdsk)
 	cp	4
-	jp	z,f71rd
+	jp	nc,f71rd
 	call	setlba
 	ld	a,1
 	call	dcmd
@@ -321,7 +322,7 @@ read:	ld	a,(curdsk)
 
 write:	ld	a,(curdsk)
 	cp	4
-	jp	z,f71wr
+	jp	nc,f71wr
 	call	setlba
 	out	(DPTR),a
 	ld	a,(dmabnk)
@@ -344,8 +345,8 @@ flush:	xor	a
 drvtbl:	ld	hl,dtbl			; GENCPM reads this LD HL,nnnn
 	ret
 
-dtbl:	defw	dph0,dph1,dph2,dph3,dph4
-	defw	0,0,0,0,0,0,0,0,0,0,0
+dtbl:	defw	dph0,dph1,dph2,dph3,dph4,dph5
+	defw	0,0,0,0,0,0,0,0,0,0
 
 ; DPH: XLT, 9 scratch bytes, MF, DPB, CSV, ALV, DIRBCB, DTABCB, HASH, HBANK
 ; 0FFFEh asks GENCPM to allocate the buffer.
@@ -375,20 +376,39 @@ dpb:	defw	128
 	defw	256,2
 	defb	2,3
 
-; E: real 1571 (device 8) over IEC with C128 burst (fast serial) transfers
+; E: = IEC device 8, F: = IEC device 9: real 1571 or 1581 with C128 burst
+; (fast serial) transfers, C128 CP/M disk formats (cxdisk.asm)
 dph4:	defw	0
 	defb	0,0,0,0,0,0,0,0,0,0
 	defw	dpb4,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
 	defb	0
-; working DPB, set at login from the disk's boot sector (C128 DS by default,
-; the largest, so GENCPM sizes the CSV/ALV for it)
-dpb4:	defw	8
-	defb	4,15,1
-	defw	169,127
+dph5:	defw	0
+	defb	0,0,0,0,0,0,0,0,0,0
+	defw	dpb5,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
+	defb	0
+; working DPBs, set at login. They start as the largest format (1581), so
+; GENCPM sizes the allocation and checksum vectors for it.
+dpb4:	defw	40
+	defb	4,15,0
+	defw	396,127
 	defb	0C0h,0
 	defw	32,0
 	defb	3,7
-; C128 CP/M double sided GCR: dpb 1024,1,340,2048,128,0 (cxdisk dpb$c128$DS)
+dpb5:	defw	40
+	defb	4,15,0
+	defw	396,127
+	defb	0C0h,0
+	defw	32,0
+	defb	3,7
+; C128 CP/M on a 1581: dpb 1024,5,159,2048,128,0 (cxdisk dpb$1581)
+;   5 x 1 KB sectors per CP/M track, each two 512-byte MFM sectors
+dpb81:	defw	40
+	defb	4,15,0
+	defw	396,127
+	defb	0C0h,0
+	defw	32,0
+	defb	3,7
+; C128 CP/M double sided GCR (1571): dpb 1024,1,340,2048,128,0
 ;   CP/M "track" = 1 KB index (0..339) = four 256-byte GCR sectors
 dpbds:	defw	8
 	defb	4,15,1
@@ -404,8 +424,11 @@ dpbss:	defw	8
 	defw	16,0
 	defb	3,7
 
-; ------------------------------------------------------------ 1571 driver
-; Layout (C128 ROM FR$trk$sect, as in ctools cpm.rs): 256-byte sector n
+fdevt:	defb	8,9			; IEC device of E:, F:
+ftypt:	defb	0,0			; format logged in: 0 none, 1 GCR (1571), 2 1581
+
+; ------------------------------------------------------------ IEC drive driver
+; GCR layout (C128 ROM FR$trk$sect, as in ctools cpm.rs): 256-byte sector n
 ; (0..679 side 0, 680..1359 side 1) walks the four speed zones; each zone
 ; skips its reserved sectors, track = first + i / spt, sector = 5*i mod spt.
 ; Zone table: reserved, size (word), first track, sectors per track.
@@ -475,8 +498,14 @@ xl7:	sub	e
 	ld	(hl),a
 	ret
 
-; SELDSK E: - on login (E bit 0 = 0) inquire the disk and read its boot sector
+; SELDSK E:/F: (A = 4/5) - on login (E bit 0 = 0) find out what is in the drive
 sel71:	ld	(curdsk),a
+	sub	4
+	ld	(fidx),a
+	ld	hl,fdevt
+	call	fidxhl
+	ld	a,(hl)
+	ld	(fdev),a
 	bit	0,e
 	jr	nz,sel72
 	ld	(savsp),sp
@@ -485,19 +514,54 @@ sel71:	ld	(curdsk),a
 	ld	sp,(savsp)
 	ld	hl,0
 	ret	c
-sel72:	ld	hl,dph4
+sel72:	ld	hl,ftypt
+	call	fidxhl
+	ld	a,(hl)
+	ld	(ftype),a
+	ld	hl,dph4
+	ld	a,(fidx)
+	or	a
+	ret	z
+	ld	hl,dph5
 	ret
 
-; C128 login: track 1 sector 0 starts with "CBM" on C128 CP/M disks, and its
-; last byte is 0FFh on double sided ones (cxdisk login$154X / FR$check$CBM)
+; HL += (fidx)
+fidxhl:	ld	a,(fidx)
+	add	a,l
+	ld	l,a
+	ret	nc
+	inc	h
+	ret
+
+; Login (cxdisk login$154X): Inquire Disk; 512-byte sectors = 1581 format.
+; Otherwise GCR: track 1 sector 0 starts with "CBM" on C128 CP/M disks and its
+; last byte is 0FFh on double sided ones.  CY = no usable disk.
 f71log:	call	busfree
+	ld	hl,ftypt		; forget the old format
+	call	fidxhl
+	ld	(hl),0
 	call	finq
 	ret	c
+	ld	a,(fstat)
+	and	30h
+	cp	20h
+	jr	nz,fl2
+	ld	hl,dpb81
+	ld	a,2
+	jr	flset
+fl2:	ld	a,(fstat)		; MFM (non-Commodore) disks: not yet
+	rlca
+	jr	c,fl9
 	ld	a,1
 	ld	(ftrk),a
 	xor	a
 	ld	(fsec),a
 	ld	(fside),a
+	inc	a
+	ld	(fns),a
+	ld	(fpg),a
+	ld	hl,f71buf
+	ld	(fbp),hl
 	call	fread1
 	or	a
 	jr	nz,fl9
@@ -516,9 +580,22 @@ f71log:	call	busfree
 	ld	a,(f71buf+255)
 	inc	a
 	ld	hl,dpbds
-	jr	z,fl1
+	jr	z,fl3
 	ld	hl,dpbss
-fl1:	ld	de,dpb4
+fl3:	ld	a,1
+flset:	push	hl
+	push	af
+	ld	hl,ftypt
+	call	fidxhl
+	pop	af
+	ld	(hl),a
+	ld	(ftype),a
+	ld	de,dpb4
+	ld	a,(fidx)
+	or	a
+	jr	z,fl4
+	ld	de,dpb5
+fl4:	pop	hl
 	ld	bc,17
 	ldir
 	or	a
@@ -526,8 +603,7 @@ fl1:	ld	de,dpb4
 fl9:	scf
 	ret
 
-; READ / WRITE one 1 KB CP/M sector: four 256-byte GCR sectors.
-; Returns A = 0 ok, 1 error, 2 write protected.
+; READ / WRITE one 1 KB CP/M sector. Returns A = 0 ok, 1 error, 2 write protected.
 f71rd:	xor	a
 	jr	f71io
 f71wr:	ld	a,2
@@ -536,74 +612,113 @@ f71io:	ld	(fop),a
 	ld	sp,fstack
 	ld	hl,(dmaadr)
 	ld	(fdma),hl
+	ld	a,(fop)
+	or	a
+	call	nz,fromdma		; write: DMA -> f71buf
+	ld	hl,f71buf
+	ld	(fbp),hl
+	ld	a,(ftype)
+	cp	2
+	jr	z,io81
+	; GCR: four 256-byte sectors, each placed by the zone map
 	ld	hl,(curtrk)
 	add	hl,hl
 	add	hl,hl
 	ld	(fnr),hl
 	ld	a,4
 	ld	(fcnt),a
-fi1:	ld	a,(fop)
-	or	a
-	call	nz,fromdma		; write: DMA -> f71buf
-	ld	hl,(fnr)
-	call	xlat
-	ld	a,3
-	ld	(ftry),a
-fi2:	ld	a,(fop)
-	or	a
-	jr	nz,fi3
-	call	fread1
-	jr	fi4
-fi3:	call	fwrite1
-fi4:	or	a
-	jr	z,fi5
-	inc	a			; timeout (0FFh): no write-protect check
-	jr	z,fi6
-	ld	a,(fstat)
-	and	0Fh
-	cp	08h			; write protected
-	ld	a,2
-	jr	z,fiex
-fi6:	call	finq			; disk changed (0Bh) or error: inquire, retry
-	ld	hl,ftry
-	dec	(hl)
-	jr	nz,fi2
 	ld	a,1
-	jr	fiex
-fi5:	ld	a,(fop)
+	ld	(fns),a
+	ld	(fpg),a
+fi1:	ld	hl,(fnr)
+	call	xlat
+	call	fxfer
 	or	a
-	call	z,todma			; read: f71buf -> DMA
+	jr	nz,fiex
 	ld	hl,(fnr)
 	inc	hl
 	ld	(fnr),hl
+	ld	hl,(fbp)
+	inc	h
+	ld	(fbp),hl
 	ld	hl,fcnt
 	dec	(hl)
 	jr	nz,fi1
+	jr	fidone
+	; 1581 (cxdisk c1581$adj): CP/M track t -> t' = t (+1 from 78 on, skipping
+	; the half of cylinder 39 that holds the 1581 directory); cylinder t'/2,
+	; odd t' = top side; sector s -> 512-byte sectors 2s+1, 2s+2
+io81:	ld	a,(curtrk)
+	cp	78
+	jr	c,io1
+	inc	a
+io1:	srl	a
+	ld	(ftrk),a
+	ld	a,0
+	jr	nc,io2
+	ld	a,10h
+io2:	ld	(fside),a
+	ld	a,(cursec)
+	add	a,a
+	inc	a
+	ld	(fsec),a
+	ld	a,2
+	ld	(fns),a
+	ld	(fpg),a
+	call	fxfer
+	or	a
+	jr	nz,fiex
+fidone:	ld	a,(fop)
+	or	a
+	call	z,todma			; read: f71buf -> DMA
 	xor	a
 fiex:	ld	sp,(savsp)
 	ret
 
-; f71buf <-> 256 bytes at (fdma) in the DMA bank; advances fdma
+; one burst transfer with retries: A = 0 ok, 1 error, 2 write protected
+fxfer:	ld	a,3
+	ld	(ftry),a
+fx1:	ld	a,(fop)
+	or	a
+	jr	nz,fx2
+	call	fread1
+	jr	fx3
+fx2:	call	fwrite1
+fx3:	or	a
+	ret	z
+	inc	a			; timeout (0FFh): no write-protect check
+	jr	z,fx4
+	ld	a,(fstat)
+	and	0Fh
+	cp	08h
+	ld	a,2
+	ret	z
+fx4:	call	finq			; disk changed (0Bh) or error: inquire, retry
+	ld	hl,ftry
+	dec	(hl)
+	jr	nz,fx1
+	ld	a,1
+	ret
+
+; f71buf <-> 1 KB at (fdma) in the DMA bank
 todma:	ld	a,(dmabnk)
 	out	(BANKP),a
 	ld	hl,f71buf
 	ld	de,(fdma)
-	ld	bc,256
+	ld	bc,1024
 	ldir
-	ld	(fdma),de
 	jr	dmaend
 fromdma: ld	a,(dmabnk)
 	out	(BANKP),a
 	ld	hl,(fdma)
 	ld	de,f71buf
-	ld	bc,256
+	ld	bc,1024
 	ldir
-	ld	(fdma),hl
 dmaend:	ld	a,(curbnk)
 	out	(BANKP),a
 	ret
 
-; build and send the burst command "U0" cmd+side trk sec 1 (A = 0 read, 2 write)
+; build and send "U0" cmd+side trk sec count (A = 0 read, 2 write)
 fcmdsend: ld	hl,fside
 	or	(hl)
 	ld	(bbuf+2),a
@@ -615,30 +730,41 @@ fcmdsend: ld	hl,fside
 	ld	(bbuf+3),a
 	ld	a,(fsec)
 	ld	(bbuf+4),a
-	ld	a,1
+	ld	a,(fns)
 	ld	(bbuf+5),a
 	ld	hl,bbuf
 	ld	b,6
 	jp	bsend
 
-; burst-read (ftrk, fsec, fside) into f71buf: A = 0 ok, status, or 0FFh timeout
+; burst read (fns) sectors of (fpg) pages to (fbp): every status and data
+; byte is clocked out by one CLK toggle. A = 0 ok, status, or 0FFh timeout
 fread1:	xor	a
 	call	fcmdsend
 	jr	c,fto
-	call	ctog			; clock out the status byte
+	ld	hl,(fbp)
+	ld	a,(fns)
+	ld	(fcnt2),a
+fr0:	call	ctog			; status byte of this sector
 	call	fsget
 	jr	c,fto
 	ld	(fstat),a
 	and	0Eh
 	jr	nz,ferr
-	ld	hl,f71buf
+	ld	a,(fpg)
+	ld	c,a
 	ld	b,0
-fr2:	call	ctog			; one CLK toggle per data byte
+fr2:	call	ctog
 	call	fsget
 	jr	c,fto
 	ld	(hl),a
 	inc	hl
 	djnz	fr2
+	dec	c
+	jr	nz,fr2
+	ld	a,(fcnt2)
+	dec	a
+	ld	(fcnt2),a
+	jr	nz,fr0
 	call	busfree
 	xor	a
 	ret
@@ -650,13 +776,17 @@ fto:	call	busfree
 	ld	(fstat),a
 	ret
 
-; burst-write f71buf (cxdisk wr$1571$data): the drive toggles CLK for each
-; byte, we answer with the byte on the fast serial port; then we pull CLK
-; low and the drive returns the status byte
+; burst write (cxdisk wr$1571$data): per sector the drive toggles CLK for each
+; byte and we answer on the fast serial port; then we pull CLK low and the
+; drive returns that sector's status byte
 fwrite1: ld	a,2
 	call	fcmdsend
 	jr	c,fto
-	ld	hl,f71buf
+	ld	hl,(fbp)
+	ld	a,(fns)
+	ld	(fcnt2),a
+fw0:	ld	a,(fpg)
+	ld	d,a
 	ld	b,0
 	ld	c,0			; CLK state we last saw (released)
 fw1:	ld	a,c
@@ -674,6 +804,8 @@ fw2:	in	a,(FSST)
 	and	2
 	jr	nz,fw2
 	djnz	fw1
+	dec	d
+	jr	nz,fw1
 	ld	a,2			; reset the receiver for the status
 	out	(FSST),a
 	ld	a,IECCLK
@@ -684,11 +816,16 @@ fw2:	in	a,(FSST)
 	call	busfree
 	ld	a,(fstat)
 	and	0Eh
-	ret	z
-	ld	a,(fstat)
+	jr	nz,ferr
+	ld	a,(fcnt2)
+	dec	a
+	ld	(fcnt2),a
+	jr	nz,fw0
+	xor	a
 	ret
 
-; Inquire Disk (U0 04): logs the disk for burst access. CY on error.
+; Inquire Disk (U0 04): logs the disk for burst access; status in (fstat).
+; CY on error.
 finq:	ld	a,'U'
 	ld	(bbuf),a
 	ld	a,'0'
@@ -705,6 +842,7 @@ finq:	ld	a,'U'
 	call	busfree
 	pop	af
 	ret	c
+	ld	(fstat),a
 	and	0Eh
 	ret	z
 	scf
@@ -718,7 +856,8 @@ bsend:	ld	(bptr),hl
 	ld	(blen),a
 	ld	a,1
 	ld	(fastm),a
-	ld	a,28h			; LISTEN 8
+	ld	a,(fdev)		; LISTEN device
+	or	20h
 	call	atncmd
 	jr	c,bs9
 	ld	a,6Fh			; channel 15
@@ -1800,7 +1939,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.2 (banked; A-D images, E: 1571 on IEC 8)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.3 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -1882,11 +2021,18 @@ fstat:	defb	0
 ftry:	defb	0
 fop:	defb	0
 fcnt:	defb	0
+fcnt2:	defb	0
+fns:	defb	0			; sectors per burst command
+fpg:	defb	0			; 256-byte pages per sector
+fbp:	defw	0			; buffer pointer
+fidx:	defb	0			; 0 = E:, 1 = F:
+fdev:	defb	8			; IEC device number
+ftype:	defb	0
 fnr:	defw	0
 fdma:	defw	0
 s2add:	defb	0			; side 1 track bias (0: tracks 1..35 + side bit)
 savsp:	defw	0
-f71buf:	defs	256,0
+f71buf:	defs	1024,0
 	defs	64,0			; disk I/O stack
 fstack:
 	defs	64,0			; boot stack
