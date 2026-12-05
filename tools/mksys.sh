@@ -99,13 +99,12 @@ for b in $C/util/*.bas; do
   [ -f "$b" ] || continue
   cpmcp -f chameleon8m $IMG $b 0:$(basename $b | tr a-z A-Z)
 done
-# GSX-80 screen driver (gsx/ddcham.asm -> DDCHAM.PRL) and ASSIGN.SYS. GSX.SYS (DRI) and
-# GSXTEST.COM come only from a local $GSX (extern/gsx) and only with WITH_GSX=1, so that
-# release images never carry the DRI files.
+# GSX: our GSX.SYS runtime, the DDCHAM screen driver, ASSIGN.SYS and the GSXDEMO colour
+# demo (tools/gsxbuild.sh). GSXTEST.COM (John Elliott, zlib licence) comes from a local
+# $GSX (extern/gsx) only with WITH_GSX=1. DRI's GSX.SYS is never put on the image.
 $C/tools/gsxbuild.sh > /dev/null
-for f in DDCHAM.PRL ASSIGN.SYS; do cpmcp -f chameleon8m $IMG $C/disk/gsx/$f 0:$f; done
+for f in GSX.SYS DDCHAM.PRL ASSIGN.SYS GSXDEMO.COM; do cpmcp -f chameleon8m $IMG $C/disk/gsx/$f 0:$f; done
 if [ "${WITH_GSX:-0}" = 1 ]; then
-  cpmcp -f chameleon8m $IMG $C/disk/gsx/GSX.SYS 0:GSX.SYS
   cpmcp -f chameleon8m $IMG $GSX/test/gsxtest.com 0:GSXTEST.COM
 fi
 # blank RAM-disk image for MSAVE / MLOAD (12 MB, header signature, nothing saved)

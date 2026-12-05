@@ -100,6 +100,7 @@ A mounted `RAMDISK.IMG` is not used as a CP/M drive.
 | `MSAVE` / `MLOAD` | save / load the RAM disk M: |
 | `SNTEST` | sound test: bell, scales, chord, fade, noise |
 | `TUNE` | plays *Ode to Joy* |
+| `GSXDEMO` | GSX colour demo (see Graphics below) |
 | `XMAS` | Christmas demo: snowy scene, sleigh and carols (needs Chars 80-FF = Kaypro graphics) |
 | `SNBASIC.BAS` | sound from MBASIC (`OUT 224,...`); MBASIC is not included |
 | `ZCCP.COM` | ZCCP command processor, opt-in: `REN DRICCP.COM=CCP.COM` then `REN CCP.COM=ZCCP.COM` |
@@ -152,6 +153,36 @@ Adds to the above:
 
 With **Chars 80-FF = Kaypro graphics**, characters 80h–FFh are the Kaypro '84 2×4 block
 graphics (160×100 pixels on the 80×25 screen). With Latin-1 they are ordinary characters.
+
+## Graphics (GSX)
+
+Since core v0.6 the machine has a 640 × 400 graphics screen with 16 colours from a
+palette of 4096, drawn by a µPD7220-compatible graphics controller (ports `D0h`–`D7h`,
+see `docs/GDC7220.md`). It sits behind the text screen; text stays visible over it.
+
+Programs draw on it through **GSX-80**, Digital Research's graphics system for CP/M.
+A: has everything a GSX program needs:
+
+| File | What it is |
+|---|---|
+| `GSX.SYS` | the GSX runtime (our own, GSX-80 compatible) |
+| `DDCHAM.PRL` | the screen driver for this machine |
+| `ASSIGN.SYS` | which driver is device 1: `01 @:DDCHAM` (`@` = the current drive) |
+| `GSXDEMO.COM` | colour demo: string art, a sunburst and bars with a cycling palette; any key ends it |
+
+A GSX program has a small loader in front of it, which reads `ASSIGN.SYS`, loads the
+driver and `GSX.SYS` at the top of memory, and then runs the program. Our loader looks
+for each file on the current drive first and then on A:, so `GSXDEMO` runs from any
+drive. GSX programs made for other CP/M machines with DRI's GENGRAF (DR Graph,
+GSXTEST, ...) run here too, but their loader only looks on the current drive: copy
+`GSX.SYS`, `ASSIGN.SYS` and `DDCHAM.PRL` next to them.
+
+What the driver offers: lines in 6 styles, 6 marker types, text in 8 sizes (16 to
+128 pixels high) at 0°, 90°, 180° and 270°, filled areas (solid, 6 patterns, 6 hatches),
+bars, arcs, pie slices, circles, cell arrays (also read back), the palette, a crosshair
+locator moved with the cursor keys (8 pixels per key, any other key picks the point),
+and valuator, choice and string input from the keyboard. Open Workstation clears the
+graphics screen and turns it on; Close Workstation turns it off again.
 
 ## Keyboard and joystick
 
