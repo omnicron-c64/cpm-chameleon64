@@ -21,6 +21,7 @@ DLBA0:	equ	0B1h
 DCMD:	equ	0B5h
 DPTR:	equ	0B6h
 DDATA:	equ	0B7h
+DSIZE:	equ	0B8h			; size of the selected image in blocks
 
 LZN:	equ	4096			; LZHUF window
 LZF:	equ	60			; lookahead
@@ -99,14 +100,24 @@ st5:	call	getc
 	ld	(hl),a
 	inc	hl
 	djnz	st5
-	ld	a,(hdr)
+	ld	hl,hdr			; "IMD " = ImageDisk
+	ld	de,s_imdsig
+	ld	b,4
+st5i:	ld	a,(de)
+	cp	(hl)
+	jr	nz,st5t
+	inc	hl
+	inc	de
+	djnz	st5i
+	jp	isimd
+st5t:	ld	a,(hdr)
 	and	0DFh
 	cp	'T'
-	jp	nz,notd0
+	jp	nz,israw
 	ld	a,(hdr+1)
 	and	0DFh
 	cp	'D'
-	jp	nz,notd0
+	jp	nz,israw
 	ld	hl,hdr
 	ld	bc,10
 	call	crc16
@@ -191,11 +202,15 @@ st8d:	pop	hl
 st9:	; ---- writing to the 1571: check the image and ask first
 	ld	a,(tofile)
 	or	a
-	jr	nz,trk0
+	jp	nz,trk0
+	ld	a,(ftype)		; Teledisk: whole-disk data rate
+	or	a
+	jr	nz,st9b
 	ld	a,(hdr+5)
-	and	03h			; not 250 kbit/s (bit 7 = some FM tracks)
-	jp	nz,badrate
-	ld	de,s_ask
+	and	03h			; 250 or 300 kbit/s (bit 7 = some FM tracks)
+	cp	2
+	jp	nc,badrate
+st9b:	ld	de,s_ask
 	call	print
 	ld	c,1
 	call	BDOS
@@ -217,7 +232,12 @@ st9:	; ---- writing to the 1571: check the image and ask first
 	jp	c,nodrv
 
 ; ---- one track per pass
-trk0:	call	rdbyte
+trk0:	ld	a,(ftype)
+	cp	1
+	jp	z,imdtrk
+	cp	2
+	jp	z,rawtrk
+	call	rdbyte
 	cp	0FFh
 	jp	z,done
 	ld	(tnsec),a
@@ -586,6 +606,317 @@ tr6:	ld	hl,(tptr)
 	jr	nz,tr3
 	jp	trk0
 
+; ---- ImageDisk (.IMD): "IMD v.vv: date" text up to 1Ah, then per track:
+; mode (0-2 FM, 3-5 MFM 500/300/250 kbit/s), cylinder, head (bit 7 cylinder
+; map follows, bit 6 head map), sectors, size code (0FFh = size table);
+; sector numbering map [, cylinder map] [, head map] [, size table]; then per
+; sector a record: 0 none, odd = data, even = compressed (one fill byte);
+; 3/4 deleted, 5-8 with a data error.  No end marker: the file just ends.
+isimd:	ld	a,1
+	ld	(ftype),a
+	ld	de,s_imd
+	call	print
+	ld	hl,hdr			; header text: the 12 bytes read so far...
+	ld	b,12
+im1:	ld	a,(hl)
+	cp	1Ah
+	jr	z,im4
+	push	hl
+	push	bc
+	call	pchr
+	pop	bc
+	pop	hl
+	inc	hl
+	djnz	im1
+im2:	call	getc			; ...and the rest, up to 1Ah
+	ld	b,a
+	ld	a,(atend)
+	or	a
+	jp	nz,notd0
+	ld	a,b
+	cp	1Ah
+	jr	z,im4
+	call	pchr
+	jr	im2
+im4:	ld	de,s_crlf
+	call	print
+	jp	st9
+; print A if printable, CR / LF too
+pchr:	cp	0Dh
+	jr	z,pc1
+	cp	0Ah
+	jr	z,pc1
+	cp	' '
+	ret	c
+	cp	7Fh
+	ret	nc
+pc1:	ld	e,a
+	jp	putc
+
+imdtrk:	call	getc			; mode
+	ld	b,a
+	ld	a,(atend)
+	or	a
+	jp	nz,done
+	ld	a,b
+	ld	(imode),a
+	call	getc
+	ld	(tcyl),a
+	call	getc
+	ld	(imhd),a
+	and	1
+	ld	(thead),a
+	ld	a,(imode)		; 250 kbit/s MFM, or 300 (a 360 rpm PC drive
+	sub	4			; reading a double density disk)
+	cp	2
+	ld	a,(thead)
+	jr	c,imt1
+	or	80h			; (marks the track to be skipped)
+imt1:	ld	(theadr),a
+	call	getc
+	ld	(tnsec),a
+	cp	SECMAX+1
+	jp	nc,toomany
+	call	getc
+	ld	(imsz),a
+	ld	hl,imids		; sector numbering map
+	call	imrdmap
+	ld	a,(imhd)
+	bit	7,a
+	ld	hl,imcyl
+	call	nz,imrdmap
+	ld	a,(imhd)
+	bit	6,a
+	ld	hl,imhds
+	call	nz,imrdmap
+	ld	a,(imsz)
+	cp	0FFh
+	jp	z,badsize		; per-sector size table: not supported
+	cp	4
+	jp	nc,badsize
+	ld	hl,128			; sector size
+	or	a
+	jr	z,imt2
+	ld	b,a
+imt1b:	add	hl,hl
+	djnz	imt1b
+imt2:	ld	(ssize),hl
+	ld	hl,trkbuf
+	ld	(tptr),hl
+	ld	hl,secinfo
+	ld	(sip),hl
+	ld	a,(tnsec)
+	or	a
+	jp	z,trkout
+	ld	(scnt),a
+	xor	a
+	ld	(imidx),a
+imt3:	ld	ix,(sip)		; sector info: cyl, head, id, size, flags
+	ld	a,(imidx)
+	ld	e,a
+	ld	d,0
+	ld	a,(tcyl)
+	ld	(ix+0),a
+	ld	a,(imhd)
+	bit	7,a
+	jr	z,imt4
+	ld	hl,imcyl
+	add	hl,de
+	ld	a,(hl)
+	ld	(ix+0),a
+imt4:	ld	a,(thead)
+	ld	(ix+1),a
+	ld	a,(imhd)
+	bit	6,a
+	jr	z,imt5
+	ld	hl,imhds
+	add	hl,de
+	ld	a,(hl)
+	ld	(ix+1),a
+imt5:	ld	hl,imids
+	add	hl,de
+	ld	a,(hl)
+	ld	(ix+2),a
+	ld	a,(imsz)
+	ld	(ix+3),a
+	ld	(ix+5),0
+	call	getc			; data record
+	ld	(ix+4),0
+	or	a
+	jr	nz,imt6
+	ld	(ix+4),30h		; no data
+	ld	hl,(tptr)
+	ld	bc,(ssize)
+	ld	a,0E5h
+	call	fillm
+	jr	imt9
+imt6:	cp	5			; 5..8: data error in the original
+	jr	c,imt7
+	ld	(ix+4),02h
+imt7:	bit	0,a
+	jr	z,imt8			; even: compressed
+	ld	hl,(tptr)
+	ld	bc,(ssize)
+imt7b:	call	getc
+	ld	(hl),a
+	inc	hl
+	dec	bc
+	ld	a,b
+	or	c
+	jr	nz,imt7b
+	jr	imt9
+imt8:	call	getc			; fill byte
+	ld	hl,(tptr)
+	ld	bc,(ssize)
+	call	fillm
+imt9:	ld	hl,(tptr)
+	ld	de,(ssize)
+	add	hl,de
+	ld	(tptr),hl
+	ld	hl,(sip)
+	ld	de,6
+	add	hl,de
+	ld	(sip),hl
+	ld	hl,imidx
+	inc	(hl)
+	ld	a,(scnt)
+	dec	a
+	ld	(scnt),a
+	jp	nz,imt3
+	jp	trkout
+; read (tnsec) bytes to HL
+imrdmap: ld	a,(tnsec)
+	or	a
+	ret	z
+	ld	b,a
+imr1:	call	getc
+	ld	(hl),a
+	inc	hl
+	djnz	imr1
+	ret
+
+; ---- raw Kaypro image (no header): 400 blocks Kaypro II (40 tracks, one
+; side), 800 blocks Kaypro 4 (80 logical tracks, sides alternate, side 2
+; numbered 10-19).  Data is in logical sector order; tracks are formatted
+; with the Kaypro sector order found in the Teledisk images (0 8 3 6 1 9 4 7 2 5).
+israw:	ld	a,(srcslot)
+	or	a
+	jr	z,rw1
+	ld	a,(slot)		; size of the mounted image in blocks
+	out	(DSEL),a
+	in	a,(DSIZE)
+	ld	l,a
+	in	a,(DSIZE+1)
+	ld	h,a
+	jr	rw2
+rw1:	ld	de,ifcb			; file size in records / 4
+	ld	c,35
+	call	BDOS
+	ld	hl,(ifcb+33)
+	srl	h
+	rr	l
+	srl	h
+	rr	l
+rw2:	ld	de,400
+	or	a
+	sbc	hl,de
+	ld	a,40
+	ld	b,0
+	ld	de,s_kay2
+	jr	z,rw3
+	ld	de,400			; 800 - 400
+	or	a
+	sbc	hl,de
+	jp	nz,notd0
+	ld	a,80
+	ld	b,1
+	ld	de,s_kay4
+rw3:	ld	(rntrk),a
+	ld	a,b
+	ld	(rds),a
+	call	print
+	ld	a,2
+	ld	(ftype),a
+	xor	a			; back to the start of the image
+	ld	(rtrk),a
+	ld	(ieof),a
+	ld	(atend),a
+	ld	(ifcb+12),a
+	ld	(ifcb+14),a
+	ld	(ifcb+32),a
+	ld	hl,0
+	ld	(lba),hl
+	ld	(inpos),hl
+	ld	(inlen),hl
+	jp	st9
+
+rawtrk:	ld	a,(rtrk)
+	ld	hl,rntrk
+	cp	(hl)
+	jp	nc,done
+	ld	c,a			; cylinder / side
+	ld	b,0
+	ld	a,(rds)
+	or	a
+	jr	z,rt1
+	srl	c
+	rl	b
+rt1:	ld	a,c
+	ld	(tcyl),a
+	ld	a,b
+	ld	(thead),a
+	ld	(theadr),a
+	ld	hl,trkbuf+8192		; the track in logical order
+	ld	bc,10*512
+rt2:	call	getc
+	ld	(hl),a
+	inc	hl
+	dec	bc
+	ld	a,b
+	or	c
+	jr	nz,rt2
+	ld	a,10
+	ld	(tnsec),a
+	ld	hl,trkbuf
+	ld	(tptr),hl
+	ld	ix,secinfo
+	ld	iy,kskew
+	ld	b,10
+rt3:	push	bc
+	ld	a,(tcyl)
+	ld	(ix+0),a
+	ld	a,(thead)
+	ld	(ix+1),a
+	ld	a,(iy+0)		; logical sector, in Kaypro order
+	ld	c,a
+	ld	a,(thead)		; side 2 numbered 10-19
+	or	a
+	ld	a,c
+	jr	z,rt4
+	add	a,10
+rt4:	ld	(ix+2),a
+	ld	(ix+3),2		; 512 bytes
+	ld	(ix+4),0
+	ld	(ix+5),0
+	ld	h,c			; copy logical sector C to the track buffer
+	ld	l,0
+	add	hl,hl			; * 512
+	ld	de,trkbuf+8192
+	add	hl,de
+	ld	de,(tptr)
+	ld	bc,512
+	ldir
+	ld	(tptr),de
+	ld	de,6
+	add	ix,de
+	inc	iy
+	pop	bc
+	djnz	rt3
+	ld	hl,rtrk
+	inc	(hl)
+	jp	trkout
+kskew:	defb	0, 8, 3, 6, 1, 9, 4, 7, 2, 5
+
 trskip:	ld	hl,(nskip)
 	inc	hl
 	ld	(nskip),hl
@@ -761,7 +1092,9 @@ gc2:	ld	hl,(inpos)
 	pop	de
 	pop	hl
 	ret
-gc3:	xor	a
+gc3:	ld	a,1			; past the end of the file
+	ld	(atend),a
+	xor	a
 	pop	bc
 	pop	de
 	pop	hl
@@ -1544,6 +1877,10 @@ ptrack:	ld	e,' '
 
 ; ---- data
 cmdm1:	defb	"U0>M1"
+s_imdsig: defb	"IMD "
+s_imd:	defb	"ImageDisk: $"
+s_kay2:	defb	"Raw Kaypro II image (40 tracks, single sided)",0Dh,0Ah,"$"
+s_kay4:	defb	"Raw Kaypro 4 image (40 tracks, double sided)",0Dh,0Ah,"$"
 s_hello: defb	"IMGWRITE - Teledisk (.TD0) image to a disk in the 1571 (device 8)",0Dh,0Ah,"$"
 s_usage: defb	"usage: IMGWRITE B:          (image mounted in OSD slot B..D)",0Dh,0Ah
 	defb	"       IMGWRITE NAME.TD0    (image file on a CP/M drive)",0Dh,0Ah
@@ -1567,7 +1904,7 @@ s_crcw:	defb	"Warning: sectors with a CRC mismatch in the image: $"
 s_nomnt: defb	"No image mounted in that slot.",0Dh,0Ah,"$"
 s_noin:	defb	"Image file not found.",0Dh,0Ah,"$"
 s_noout: defb	"Cannot create the output file.",0Dh,0Ah,"$"
-s_notd0: defb	"Not a Teledisk image (bad header).",0Dh,0Ah,"$"
+s_notd0: defb	"Unknown image: not Teledisk, ImageDisk or a raw Kaypro II/4 image.",0Dh,0Ah,"$"
 s_brate: defb	"The 1571 can only write MFM at 250 kbit/s (5.25-inch double density).",0Dh,0Ah,"$"
 s_many:	defb	0Dh,0Ah,"Too many sectors on a track.",0Dh,0Ah,"$"
 s_cyl:	defb	0Dh,0Ah,"Cylinder beyond 41: not a 40-track (48 tpi) disk.",0Dh,0Ah,"$"
@@ -1632,6 +1969,18 @@ plen:	defb	0
 prep:	defb	0
 pat:	defs	256,0
 ntrk:	defw	0
+ftype:	defb	0			; 0 Teledisk, 1 ImageDisk, 2 raw Kaypro
+atend:	defb	0
+imode:	defb	0
+imhd:	defb	0
+imsz:	defb	0
+imidx:	defb	0
+imids:	defs	32,0
+imcyl:	defs	32,0
+imhds:	defs	32,0
+rtrk:	defb	0
+rntrk:	defb	0
+rds:	defb	0
 crcbad:	defw	0
 wcyl:	defb	0
 wsec:	defb	0
