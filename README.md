@@ -42,6 +42,11 @@ A>
   `FORMAT71` formats C128 CP/M disks.
 - **Sound**: an SN76489 (3 tone channels + noise) on port `E0h` and a terminal
   bell for `^G`. `SNTEST`, `TUNE`, `SNBASIC.BAS` and the `XMAS` demo show it off.
+- **A Christmas demo for everyone**: type `XMAS` for a snowy night scene in block
+  graphics, with falling snow that settles into drifts, a twinkling tree, a snowman,
+  chimney smoke, Santa's sleigh flying past the moon, greetings and a scroller, while
+  the SN76489 plays *Jingle Bells* (with sleigh bells), *We Wish You a Merry Christmas*
+  and *Deck the Halls*. Merry Christmas!
 - **Joystick** (either DB9 port) mapped to keys from the OSD, so games can be
   played with a joystick.
 - **USB debugging** with `chacocmd` while the core runs (CPU address samples).
@@ -51,15 +56,17 @@ which follows C128 CP/M's driver but has not been tried on a drive yet.
 
 ## Quick start
 
+Download `cpm_chameleon64.rbf`, `CPM3A.IMG` and (optional) `RAMDISK.zip` from
+[Releases](https://github.com/omnicron-c64/cpm-chameleon64/releases), or build them yourself.
+
 1. Flash the core into a free slot (here slot 8), with the SD card **removed**:
    ```
    chacocmd --start 0
    chacocmd --flashrbf 8 cpm_chameleon64.rbf
    ```
    (`--start 0` first, then wait about 12 seconds.)
-2. Put the system disk image `CPM3A.IMG` (built by `tools/mksys.sh`, see
-   [Building](docs/BUILDING.md)) on the SD card. Optionally add `RAMDISK.IMG` for the
-   RAM disk and any disk images you want to use.
+2. Put the system disk image `CPM3A.IMG` on the SD card. Optionally add `RAMDISK.IMG`
+   (unzipped) for saving the RAM disk, and any disk images you want to use.
 3. Start the core from the Chameleon menu. Open the OSD (left button or F12), mount
    `CPM3A.IMG` as **Drive A:**, and type **`B`** at the boot monitor.
 
@@ -108,5 +115,11 @@ GPL-3.0 (see `LICENSE`), as DeMiSTify and the MiST modules it is built from.
 `rtl/T80` keeps its own BSD-style license, `chameleon64/chameleon_usb.vhd` is LGPL,
 and the font has its own license in `rtl/FONT_LICENSE.txt`.
 
-CP/M, ZPM3 and any disk images you use are not part of this repository; check their
-terms before you redistribute a disk image that contains them.
+CP/M and ZPM3 are not part of this repository, but the system disk `CPM3A.IMG` on the
+[Releases](https://github.com/omnicron-c64/cpm-chameleon64/releases) page contains them:
+
+- **CP/M 3** (BDOS, CCP, GENCPM output and the utilities) © Digital Research / DRDOS, Inc.,
+  distributed under the July 2022 grant by Bryan Sparks: *"a right to use, distribute,
+  modify, enhance, and otherwise make available in a nonexclusive manner CP/M and its
+  derivatives."*
+- **ZPM3** and **ZCCP** © Simeon Cran, released as freeware with published source.
