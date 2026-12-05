@@ -101,6 +101,8 @@ A mounted `RAMDISK.IMG` is not used as a CP/M drive.
 | `SNTEST` | sound test: bell, scales, chord, fade, noise |
 | `TUNE` | plays *Ode to Joy* |
 | `GSXDEMO` | GSX colour demo (see Graphics below) |
+| `STERM` | simple terminal on the serial port (see Serial port below); ^] quits |
+| `SERTEST` | serial speed test: `SERTEST T [kb]` sends, `SERTEST R` receives |
 | `XMAS` | Christmas demo: snowy scene, sleigh and carols (needs Chars 80-FF = Kaypro graphics) |
 | `SNBASIC.BAS` | sound from MBASIC (`OUT 224,...`); MBASIC is not included |
 | `ZCCP.COM` | ZCCP command processor, opt-in: `REN DRICCP.COM=CCP.COM` then `REN CCP.COM=ZCCP.COM` |
@@ -198,6 +200,49 @@ Port `E0h` is an SN76489 (3.579545 MHz clock, as in the BBC Micro or Sega Master
 System): write the chip's own command bytes. Any write to port `E1h` sounds the bell.
 `util/snd.inc` and `util/notes.inc` have helpers and a note table for assembler
 programs; `SNBASIC.BAS` shows the same from BASIC.
+
+## Serial port (core v0.6p5 and later)
+
+The serial port runs over the Chameleon's USB cable: its other end is a Python program
+on the PC (`pc/chammodem`, Windows and Linux, needs `pip install hidapi`). CP/M sees
+it as channel A of a Kaypro's Z80 SIO (data `04h`, control `06h`, baud rate `00h`), so
+Kaypro versions of terminal and transfer programs work; details in `docs/SERIAL.md`.
+Measured speed: about 9.5 KB/s from CP/M to the PC and 6 KB/s the other way, whatever
+baud rate a program sets.
+
+In CP/M 3 the port is the character device `SIO`; `AUX:` uses it from start-up:
+
+| Command | Effect |
+|---|---|
+| `PIP AUX:=FILE.TXT` | send a text file (ends at ^Z) |
+| `PIP FILE.TXT=AUX:` | receive a text file up to ^Z |
+| `DEVICE CONOUT:=CRT,SIO` | console output also to the serial port; `DEVICE CONOUT:=CRT` stops it |
+| `DEVICE CONIN:=CRT,SIO` | keys from the keyboard or the serial port |
+| `DEVICE LST:=SIO` | printer output to the serial port |
+
+While no PC program is attached, output to `SIO` is dropped instead of waiting, so a
+redirected console cannot hang the machine.
+
+On the PC (in `pc/chammodem`):
+
+| Command | Effect |
+|---|---|
+| `python bridge.py --connect host[:port]` | connect the serial port to a telnet host (port 23 by default); `--raw` for plain TCP |
+| `python bridge.py --listen 6400` | take incoming telnet calls on port 6400; carrier (DCD) is on during a call |
+| `python serlink.py --echo 600` | echo test for `STERM` |
+| `python serlink.py --sink` / `--source 32768` | the PC side of `SERTEST T` / `SERTEST R` |
+| `python chamusb.py --dump 0x100 0x80` | memory dump over USB, like `chacocmd --dumpmem` |
+
+Only one program can use the USB link at a time: stop these before running `chacocmd`
+or flashing.
+
+## Clock (core v0.6p6 and later)
+
+`DATE` shows the time from the Chameleon's real-time clock, and files get date stamps
+when they are enabled with `INITDIR` and `SET [CREATE=ON,UPDATE=ON]`. Set the clock
+outside CP/M (for example from the Chameleon's C64-mode menu): `DATE SET` changes the
+time only until the next `DATE` reads the clock again, because the core can read the
+clock chip but not write it.
 
 ## Debugging over USB
 

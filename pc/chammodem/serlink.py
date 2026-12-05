@@ -141,7 +141,65 @@ def echo_test(seconds=None, log=print):
         log("done, %d bytes received" % rx_total)
 
 
+def sink(log=print, quiet=3.0):
+    """Counterpart of SERTEST T: take the pattern 0,1,..255,0,.. and measure the speed."""
+    with Chameleon() as c:
+        s = SerialLink(c)
+        s.set_lines(dcd=True, cts=True, dsr=True)
+        log("waiting for SERTEST T ...")
+        n = errs = 0
+        expect = 0
+        t0 = t_last = None
+        while True:
+            data, _ = s.poll()
+            now = time.monotonic()
+            if data:
+                if t0 is None:
+                    t0 = now
+                t_last = now
+                for b in data:
+                    if b != expect:
+                        errs += 1
+                    expect = (b + 1) & 0xFF
+                n += len(data)
+            elif t0 is not None and now - t_last > quiet:
+                break
+            else:
+                time.sleep(0.002)
+        dt = t_last - t0
+        log("received %d bytes, %d pattern errors, %.0f bytes/s" % (n, errs, n / dt if dt else 0))
+
+
+def source(nbytes, log=print):
+    """Counterpart of SERTEST R: send the pattern and measure the speed."""
+    with Chameleon() as c:
+        s = SerialLink(c)
+        s.set_lines(dcd=True, cts=True, dsr=True)
+        data = bytes(i & 0xFF for i in range(nbytes))
+        s.poll()
+        first = s.rx_rd
+        t0 = None                      # timing starts when CP/M takes the first byte
+        sent = 0
+        while sent < nbytes or s.rx_rd != s.rx_wr:
+            s.poll()
+            if t0 is None and s.rx_rd != first:
+                t0 = time.monotonic()
+            sent += s.write(data[sent:sent + 255])
+        dt = time.monotonic() - (t0 or time.monotonic())
+        log("sent %d bytes, %.0f bytes/s (taken by CP/M)" % (nbytes, nbytes / dt))
+
+
 if __name__ == "__main__":
-    import sys
-    echo_test(float(sys.argv[1]) if len(sys.argv) > 1 else None,
-              log=lambda m: print(m, flush=True))
+    import argparse
+    p = argparse.ArgumentParser(description="Chameleon serial port tests")
+    p.add_argument("--echo", type=float, metavar="SECONDS", help="echo test for STERM")
+    p.add_argument("--sink", action="store_true", help="receive SERTEST T, measure")
+    p.add_argument("--source", type=int, metavar="BYTES", help="send to SERTEST R, measure")
+    a = p.parse_args()
+    out = lambda m: print(m, flush=True)
+    if a.sink:
+        sink(out)
+    elif a.source:
+        source(a.source, out)
+    else:
+        echo_test(a.echo, out)

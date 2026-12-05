@@ -13,6 +13,15 @@
 
 SCB:	equ	SCBBASE			; 0FE00h (build A) / 0FF00h (build B)
 MXTPA:	equ	SCB+62h			; top of TPA / BDOS entry (word)
+CIVEC:	equ	SCB+22h			; device vectors: bit 15 = CRT (device 0), bit 14 = SIO (1)
+COVEC:	equ	SCB+24h
+AIVEC:	equ	SCB+26h
+AOVEC:	equ	SCB+28h
+LOVEC:	equ	SCB+2Ah
+SDATE:	equ	SCB+58h			; days since 31 Dec 1977 (word), then BCD hour, min, sec
+SHOUR:	equ	SCB+5Ah
+SMIN:	equ	SCB+5Bh
+SSEC:	equ	SCB+5Ch
 CCPBNK:	equ	4			; bank holding the CCP copy for warm boot (GENCPM uses 2,3)
 
 ; ---- I/O ports (see ARCHITECTURE.md)
@@ -50,6 +59,13 @@ USL:	equ	0C2h			; microsecond counter (read USL first)
 USH:	equ	0C3h
 FSST:	equ	0C4h			; fast serial: bit0 rx ready, bit1 txing; write 2 = reset rx
 FSDAT:	equ	0C5h
+SIOBAUD: equ	00h			; serial port (core v0.6p5+, docs/SERIAL.md): baud code
+SIOD:	equ	04h			; SIO channel A data
+SIOC:	equ	06h			; SIO channel A control / status (RR0)
+SLINE:	equ	0E8h			; bit 0 DCD, 4 PC program attached; bits 7-5 0
+RTCP:	equ	0F0h			; RTC (core v0.6p6+): F0h-F6h BCD s m h day month year wday
+RTCST:	equ	0F7h			; bit 7 a time has arrived
+RTCAGE:	equ	0F8h			; seconds since it arrived
 IECATN:	equ	1
 IECCLK:	equ	2
 IECDAT:	equ	4
@@ -99,6 +115,7 @@ boot:	di
 	out	(BANKP),a
 	call	busfree
 	call	coninit
+	call	devboot		; device vectors, serial port
 	call	raminit			; M: RAM disk (before anything uses bank 1+)
 	ld	hl,signon
 	call	puts
@@ -678,12 +695,152 @@ bx9:	xor	a
 	ret
 
 ; ------------------------------------------------------------ character devices
+; Device 0 CRT (screen, keyboards), device 1 SIO (serial port over USB, core v0.6p5+).
+; CP/M 3 redirection: the SCB vectors choose the devices (bit 15 CRT, bit 14 SIO);
+; DEVICE.COM changes them. At cold boot: console = CRT, AUX = SIO, LST = none.
 devtbl:	ld	hl,devtab
 	ret
-devtab:	defb	"CRT   ",3,0
+devtab:	defb	"CRT   ",3,0		; input + output
+	defb	"SIO   ",0Fh,14		; input + output + soft baud + serial, 9600
 	defb	0
 
-devini:	ret
+; DEVINI C = device: SIO passes its baud rate to the PC program (port 00h, Kaypro
+; codes); the port itself runs at USB speed whatever the setting
+devini:	ld	a,c
+	dec	a
+	ret	nz
+	ld	a,(devtab+15)		; CP/M code: 6 300, 8 1200, 10 2400, 12 4800, 14 9600
+	or	a
+	ret	z
+	cp	10			; Kaypro codes skip 2000 baud: 1-9 are one lower
+	jr	nc,dvi1
+	dec	a
+dvi1:	out	(SIOBAUD),a
+	ret
+
+; vectors at cold boot; siook = the core has the serial port
+devboot: ld	hl,8000h
+	ld	(CIVEC),hl
+	ld	(COVEC),hl
+	ld	hl,4000h
+	ld	(AIVEC),hl
+	ld	(AOVEC),hl
+	ld	hl,0
+	ld	(LOVEC),hl
+	in	a,(SLINE)		; older cores: FFh
+	and	0E0h
+	ld	a,0
+	jr	nz,dvb1
+	inc	a
+dvb1:	ld	(siook),a
+	ret
+
+; ---- dispatch by vector.  Status: A = 0FFh if any chosen device is ready.
+const:	ld	a,(CIVEC+1)
+	jr	ist
+auxist:	ld	a,(AIVEC+1)
+ist:	bit	6,a
+	jr	z,ist1
+	push	af
+	call	siost
+	or	a
+	jr	nz,ist_y
+	pop	af
+ist1:	bit	7,a
+	jp	nz,crtst
+	xor	a
+	ret
+ist_y:	pop	af
+	ld	a,0FFh
+	ret
+
+; Input: wait until a chosen device has a character. No device chosen: ^Z.
+conin:	ld	hl,CIVEC+1
+	jr	inp
+auxin:	ld	hl,AIVEC+1
+inp:	ld	a,(hl)
+	and	0C0h
+	ld	a,1Ah
+	ret	z
+inp1:	bit	6,(hl)
+	jr	z,inp2
+	call	siost
+	or	a
+	jr	nz,siin
+inp2:	bit	7,(hl)
+	jr	z,inp1
+	push	hl
+	call	crtst
+	pop	hl
+	or	a
+	jr	z,inp1
+	jp	crtin
+
+; Output C to every chosen device
+conout:	ld	a,(COVEC+1)
+	jr	outp
+auxout:	ld	a,(AOVEC+1)
+	jr	outp
+list:	ld	a,(LOVEC+1)
+outp:	bit	6,a
+	jr	z,outp1
+	push	af
+	call	siout
+	pop	af
+outp1:	bit	7,a
+	jp	nz,crtout
+	ret
+
+; Output status: 0FFh when every chosen device can take a character
+conost:	ld	a,(COVEC+1)
+	jr	ost
+auxost:	ld	a,(AOVEC+1)
+	jr	ost
+listst:	ld	a,(LOVEC+1)
+ost:	bit	6,a
+	jr	z,ost_y
+	call	siosto
+	or	a
+	ret	z
+ost_y:	ld	a,0FFh
+	ret
+
+; ---- SIO: polled; output is dropped while no PC program is attached, so a console
+; redirected to SIO cannot hang the machine
+siost:	ld	a,(siook)		; A = 0FFh if a byte has arrived
+	or	a
+	ret	z
+	in	a,(SIOC)
+	and	1
+	ret	z
+	ld	a,0FFh
+	ret
+siin:	in	a,(SIOD)
+	ret
+siosto:	ld	a,(siook)		; A = 0FFh if a byte can be sent (or would be dropped)
+	or	a
+	jr	z,sso_y
+	in	a,(SLINE)
+	and	10h
+	jr	z,sso_y
+	in	a,(SIOC)
+	and	04h
+	ret	z
+sso_y:	ld	a,0FFh
+	ret
+siout:	ld	a,(siook)
+	or	a
+	ret	z
+sio1:	in	a,(SLINE)
+	and	10h
+	ret	z
+	in	a,(SIOC)
+	and	04h
+	jr	z,sio1
+	ld	a,c
+	out	(SIOD),a
+	ret
+
 nothing: ret
 ; USERF (jump vector entry 30): C = function, E = slot (0..3 = A:..D:)
 ;   1 save M: to the RAM-disk image in slot E    -> A = 0 ok / error, HL = 4 KB blocks
@@ -693,26 +850,30 @@ nothing: ret
 userf:	ld	a,c
 	ld	hl,bramfn
 	jp	bnkcall
-time:	ret
 
-list:	ret
-auxout:	ret
-auxin:	ld	a,1Ah
+; TIME: C = 0 read the RTC into the SCB date and time; C = 0FFh (set) is not kept:
+; the controller only reads the RTC chip, so the clock is set from the Chameleon menu.
+; Preserves HL and DE. Without the RTC (older core, no time yet) the SCB is unchanged.
+time:	ld	a,c
+	or	a
+	ret	nz
+	push	hl
+	push	de
+	push	bc
+	ld	hl,rtcread		; bank 0
+	call	bnkcall
+	pop	bc
+	pop	de
+	pop	hl
 	ret
-listst:	ld	a,0FFh
-	ret
-auxist:	xor	a
-	ret
-auxost:	ld	a,0FFh
-	ret
-conost:	ld	a,0FFh
-	ret
+
+siook:	defb	0
 
 ; ------------------------------------------------------------ console input
 ; CONST: A = 0FFh if a character is waiting.  Must be cheap: programs (games
 ; in particular) poll it constantly, some for timing.  The PS/2 queue is one
 ; port read; the C64 matrix is scanned at most once per 70 Hz tick.
-const:	ld	a,(kbuff)
+crtst:	ld	a,(kbuff)
 	or	a
 	jr	nz,cs_yes
 	in	a,(KSTAT)		; PS/2 event waiting?
@@ -741,9 +902,9 @@ cs_yes:	ld	a,0FFh
 cs_no:	xor	a
 	ret
 
-conin:	call	const
+crtin:	call	crtst
 	or	a
-	jr	z,conin
+	jr	z,crtin
 	xor	a
 	ld	(kbuff),a
 	ld	a,(kbuf)
@@ -1111,7 +1272,7 @@ savprev: ld	hl,kcur
 ;  ESC E insert line   ESC R delete line   ESC Q insert char   ESC W delete char
 ;  ESC ) dim on   ESC ( dim off   ESC G n  attributes (0 normal, 2 blink, 4 reverse, 8 underline)
 ;  ^H left  ^L right  ^K up  ^J line feed  ^M return  ^G bell (port E1h)
-conout:	push	af
+crtout:	push	af
 	push	bc
 	push	de
 	push	hl
@@ -1854,7 +2015,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v1.4 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.5 (banked; ZPM3; M: RAM disk; sound; serial; RTC; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -3815,6 +3976,157 @@ bd1:	in	a,(DCMD)
 RIMGB:	equ	1 + 2868 * 8		; image size needed, in 512-byte blocks
 
 ; A = function (1 save, 2 load, 3 find), E = slot
+; RTC -> SCB date and time (TIME, through bnkcall; runs in bank 0)
+rtcread: in	a,(RTCST)
+	cp	80h			; exactly 80h: older cores read FFh
+	ret	nz
+	in	a,(RTCP)		; seconds (latches F1h-F8h)
+	and	7Fh
+	call	bcd2b
+	ld	l,a
+	in	a,(RTCP+1)		; minutes
+	and	7Fh
+	call	bcd2b
+	ld	h,a
+	in	a,(RTCP+2)		; hours (24-hour mode)
+	and	3Fh
+	call	bcd2b
+	ld	d,a
+	in	a,(RTCAGE)		; add the seconds since the controller read the chip
+	ld	e,0			; E = 1: the day rolled over
+	add	a,l
+	ld	l,a
+	jr	nc,rt2
+	ld	a,l			; > 255 s: add 4 min 16 s
+	add	a,16
+	ld	l,a
+	ld	a,h
+	add	a,4
+	ld	h,a
+rt2:	ld	a,l
+	sub	60
+	jr	c,rt3
+	ld	l,a
+	inc	h
+	jr	rt2
+rt3:	ld	a,h
+	sub	60
+	jr	c,rt4
+	ld	h,a
+	inc	d
+	jr	rt3
+rt4:	ld	a,d
+	sub	24
+	jr	c,rt5
+	ld	d,a
+	inc	e
+rt5:	ld	a,d
+	call	b2bcd
+	ld	(SHOUR),a
+	ld	a,h
+	call	b2bcd
+	ld	(SMIN),a
+	ld	a,l
+	call	b2bcd
+	ld	(SSEC),a
+	; date -> days since 31 Dec 1977 (day 1 = 1 Jan 1978); years 1978-2077
+	ld	a,e
+	ld	(rtroll),a
+	in	a,(RTCP+5)		; year 00-99
+	call	bcd2b
+	sub	78
+	jr	nc,rt6
+	add	a,100
+rt6:	ld	b,a			; B = years since 1978
+	ld	hl,0
+	ld	c,2			; C = (year - 1976) mod 4: leap when 0
+rt7:	ld	a,b
+	or	a
+	jr	z,rt8
+	ld	de,365
+	ld	a,c
+	or	a
+	jr	nz,rt7a
+	inc	de
+rt7a:	add	hl,de
+	ld	a,c
+	inc	a
+	and	3
+	ld	c,a
+	dec	b
+	jr	rt7
+rt8:	in	a,(RTCP+4)		; month 1-12
+	and	1Fh
+	call	bcd2b
+	dec	a
+	cp	12
+	jr	c,rt8a
+	xor	a
+rt8a:	ld	b,a
+	add	a,a
+	ld	e,a
+	ld	d,0
+	push	hl
+	ld	hl,mdays
+	add	hl,de
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	pop	hl
+	add	hl,de			; days before this month
+	ld	a,b
+	cp	2			; March or later in a leap year: +1
+	jr	c,rt9
+	ld	a,c
+	or	a
+	jr	nz,rt9
+	inc	hl
+rt9:	in	a,(RTCP+3)		; day 1-31
+	and	3Fh
+	call	bcd2b
+	ld	e,a
+	ld	d,0
+	add	hl,de
+	ld	a,(rtroll)
+	ld	e,a
+	add	hl,de
+	ld	(SDATE),hl
+	ret
+
+bcd2b:	push	bc			; A BCD -> binary
+	ld	b,a
+	and	0F0h
+	rrca
+	ld	c,a			; tens * 8
+	rrca
+	rrca				; tens * 2
+	add	a,c
+	ld	c,a
+	ld	a,b
+	and	0Fh
+	add	a,c
+	pop	bc
+	ret
+b2bcd:	push	bc			; A binary 0-99 -> BCD
+	ld	b,0
+bb1:	sub	10
+	jr	c,bb2
+	inc	b
+	jr	bb1
+bb2:	add	a,10
+	ld	c,a
+	ld	a,b
+	rlca
+	rlca
+	rlca
+	rlca
+	or	c
+	pop	bc
+	ret
+
+mdays:	defw	0,31,59,90,120,151,181,212,243,273,304,334
+rtroll:	defb	0
+
 bramfn:	cp	4
 	jp	z,rsetf
 	cp	5

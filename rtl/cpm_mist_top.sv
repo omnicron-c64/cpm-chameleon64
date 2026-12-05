@@ -101,6 +101,8 @@ wire  [8:0] mouse_dx, mouse_dy;	// PS/2 mouse packet from the controller: 9-bit 
 wire  [7:0] mouse_flags;		// YOvfl, XOvfl, dy8, dx8, 1, middle, right, left
 wire        mouse_strobe;
 
+wire [63:0] rtc;            // from the controller: BCD sec, min, hour, day, month, year, weekday
+
 user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 	.conf_str(CONF_STR),
 	.conf_chr(8'd0),
@@ -144,6 +146,7 @@ user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 	.mouse_y(mouse_dy),
 	.mouse_flags(mouse_flags),
 	.mouse_strobe(mouse_strobe),
+	.rtc(rtc),
 	.i2c_din(8'd0),
 	.i2c_ack(1'b0),
 	.i2c_end(1'b0),
@@ -576,8 +579,38 @@ serial_port serial_port (
 	.dbg_q(ser_dq), .dbg_done(ser_done)
 );
 
+// real-time clock (ports F0h-F8h): the controller reads the Chameleon's RTC chip every
+// few seconds and sends it through user_io. Reading F0h latches the time and the
+// seconds since that update, so F0h-F8h belong together.
+//   F0h-F6h BCD seconds, minutes, hours, day, month, year, weekday (as the chip has them)
+//   F7h bit 7 a time has arrived since power-on    F8h seconds since it arrived (max 255)
+reg [63:0] rtc_prev = 0, rtc_l = 0;
+reg  [7:0] rtc_age = 0, rtc_age_l = 0;
+reg  [6:0] rtc_fr = 0;
+reg        rtc_ok = 0;
+always @(posedge clk_sys) begin
+	rtc_prev <= rtc;
+	if (rtc != rtc_prev) begin
+		rtc_age <= 0; rtc_fr <= 0; rtc_ok <= 1;
+	end else if (vblank_pulse) begin
+		if (rtc_fr == 7'd69) begin
+			rtc_fr <= 0;
+			if (rtc_age != 8'hFF) rtc_age <= rtc_age + 1'd1;
+		end else
+			rtc_fr <= rtc_fr + 1'd1;
+	end
+	if (io_rd && !io_rd_d && A[7:0] == 8'hF0) begin
+		rtc_l <= rtc;
+		rtc_age_l <= rtc_age;
+	end
+end
+
 always @(*) begin
 	case (A[7:0])
+		8'hF0, 8'hF1, 8'hF2, 8'hF3, 8'hF4, 8'hF5, 8'hF6:
+		       io_q = rtc_l[A[2:0]*8 +: 8];
+		8'hF7: io_q = {rtc_ok, 7'd0};
+		8'hF8: io_q = rtc_age_l;
 		8'h00, 8'h01, 8'h02, 8'h03, 8'h04, 8'h05, 8'h06, 8'h07, 8'hE8:
 		       io_q = ser_q;
 		8'h82: io_q = t_dout;

@@ -23,6 +23,32 @@ Older cores read `FFh` on all of these, so software can test `E8h` bits 7–5 fo
 Both directions have a 255-byte buffer. A Z80 reset empties both and drops DTR and
 RTS. No interrupts: programs poll RR0.
 
+## BIOS (v1.5)
+
+CP/M 3 character device 1 is `SIO` (input, output, serial, soft baud rate, 9600 by
+default; device 0 is `CRT`). The BIOS follows the SCB redirection vectors, so
+`DEVICE` can put CONIN:, CONOUT:, AUXIN:, AUXOUT: and LST: on either or both. At cold
+boot: console on CRT, AUX on SIO, LST on nothing. Output to SIO is dropped while
+`E8h` bit 4 is 0 (no PC program), so a redirected console cannot hang. DEVINI writes
+the baud setting to port `00h` (Kaypro code) for the PC program to see.
+
+## Real-time clock (core v0.6p6)
+
+Not part of the serial port, but added with it: the controller firmware reads the
+Chameleon's RTC chip (PCF2123 on the SPI bus, `CONFIG_RTC`, `firmware/overrides.c`)
+every few seconds and sends it through user_io.
+
+| Port | Dir | Function |
+|---|---|---|
+| `F0h–F6h` | R | BCD seconds, minutes, hours, day, month, year, weekday, as the chip holds them (mask seconds with 7Fh, hours and day with 3Fh, month with 1Fh). Reading `F0h` latches `F1h–F8h` |
+| `F7h` | R | bit 7: a time has arrived since power-on (older cores: `FFh`) |
+| `F8h` | R | seconds since that time arrived (stops at 255) |
+
+The BIOS TIME function adds `F8h` to the time and converts it to the SCB date (days
+since 31 Dec 1977) and BCD time; `tools/rtctest.py` checks that conversion under
+RunCPM against Python for 407 dates. Setting the time (TIME with C = FFh) is not
+kept: the firmware only reads the chip.
+
 ## USB side
 
 The PC reaches the buffers through the core's USB debug window (memory read and write

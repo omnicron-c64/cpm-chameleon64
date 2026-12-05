@@ -143,6 +143,7 @@ architecture rtl of chameleon64_top is
 -- RTC
 
 	signal rtc_cs : std_logic;
+	signal spi_srtc : std_logic;
 	
 -- RS232 serial
 	signal rs232_rxd : std_logic;
@@ -215,7 +216,7 @@ architecture rtl of chameleon64_top is
 	signal iec_srq_out_r : std_logic;
 begin
 
-rtc_cs<='0';
+rtc_cs <= not spi_srtc;   -- the RTC chip (PCF2123, CE active high), read by the controller (CONFIG_RTC)
 
 -- -----------------------------------------------------------------------
 -- Clocks and PLL
@@ -594,7 +595,8 @@ iec_srq_out => iec_srq_out_r,
 		jtag_uart => false,
 		SPI_FASTBIT => 0, -- Reducing this will make SPI comms faster, for cores which are clocked fast enough.
 		-- SPI_INTERNALBIT => 0, -- This will make SPI comms faster, for cores which are clocked fast enough.
-		SPI_EXTERNALCLK => true -- V1 hardware has external limitations on SD card speed.
+		SPI_EXTERNALCLK => true, -- V1 hardware has external limitations on SD card speed.
+		spirtc => true -- the controller reads the RTC chip (CONFIG_RTC in firmware/config.h)
 	)
 	port map (
 		clk => clk_50,
@@ -611,6 +613,7 @@ iec_srq_out => iec_srq_out_r,
 		spi_ss2 => spi_ss2,
 		spi_ss3 => spi_ss3,
 		spi_ss4 => spi_ss4,
+		spi_srtc => spi_srtc,
 		conf_data0 => conf_data0,
 		spi_req => spi_req,
 		spi_ack => spi_ack,

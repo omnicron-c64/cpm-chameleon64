@@ -18,7 +18,7 @@
 #undef CONFIG_WITHOUT_FILESYSTEM
 
 /* Do we support the Real Time Clock (if available)? */
-#undef CONFIG_RTC
+#define CONFIG_RTC	/* send the Chameleon RTC time to the core (ports F0h-F8h) */
 
 /* Support for 64-bit status word.  Adds around 200 bytes to the firmware size. */
 #define CONFIG_STATUSWORD_64BIT /* Palette (bits 33-35) and Mouse Type (bit 32) */
