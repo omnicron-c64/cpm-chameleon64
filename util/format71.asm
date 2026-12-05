@@ -36,6 +36,10 @@ start:	ld	sp,stack
 	jp	c,nodrv
 	ld	de,50000
 	call	delay
+	call	rdstat			; show the answer; a fast host already puts
+	jp	c,nodrv			; the 1571 in 1571 mode, so go on regardless
+	ld	de,sbuf
+	call	print
 	ld	de,s_fmt
 	call	print
 	ld	hl,c_n0
@@ -731,9 +735,9 @@ c_n0e:
 s_hello: defb	"FORMAT71 - C128 CP/M double sided disk in the 1571 (drive 8, E:)",0Dh,0Ah
 	defb	"ALL DATA ON THE DISK IN THE 1571 WILL BE ERASED.",0Dh,0Ah
 	defb	"Format it now (Y/N)? $"
-s_mode:	defb	0Dh,0Ah,"1571 mode...$"
-s_fmt:	defb	" formatting (about 1-2 minutes)$"
-s_stat:	defb	0Dh,0Ah,"Drive: $"
+s_mode:	defb	0Dh,0Ah,"U0>M1 (1571 mode): $"
+s_fmt:	defb	"N0:CPM PLUS,65 (format, about 1-2 minutes) $"
+s_stat:	defb	0Dh,0Ah,"Format status: $"
 s_cpm:	defb	"Writing boot sector, BAM and CP/M directory $"
 s_done:	defb	0Dh,0Ah,"Done. Press ^C at the prompt so CP/M logs the new disk in E:.",0Dh,0Ah,"$"
 s_bad:	defb	"Format failed (see the drive status above).",0Dh,0Ah,"$"
