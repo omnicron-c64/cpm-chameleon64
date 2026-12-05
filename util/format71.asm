@@ -54,15 +54,17 @@ start:	ld	sp,stack
 	ld	b,cmdn0e-cmdn0
 	call	bsend
 	jp	c,nodrv
-	ld	b,40			; give the drive 2 s to start
-st0:	ld	de,50000
-	call	delay
-	djnz	st0
-	; The drive does not answer the bus until the format is done:
-	; keep asking for the error channel (10 s per attempt, up to ~6 minutes)
-	ld	a,36
+	; The drive does not answer the bus until the format is done. Like the
+	; C128 (FORMAT -> CKINCM) ask for the error channel right away and keep
+	; ATN asserted until it answers: up to 5 minutes, without letting go of
+	; the bus in between (that could disturb the track writes).
+	ld	hl,6000			; x 50 ms
+	ld	(wlmax),hl
+	ld	a,1
 	ld	(tries),a
 st1:	call	rdstat
+	ld	hl,200			; back to 10 s waits
+	ld	(wlmax),hl
 	jr	nc,st2
 	ld	e,'.'
 	call	putc
@@ -560,11 +562,13 @@ wl2:	pop	hl
 
 waitlong: push	hl
 	push	de
-	ld	l,200
+	ld	hl,(wlmax)		; x 50 ms
 wg1:	ld	de,50000
 	call	waitl
 	jr	nc,wg2
-	dec	l
+	dec	hl
+	ld	a,h
+	or	l
 	jr	nz,wg1
 	pop	de
 	pop	hl
@@ -747,7 +751,7 @@ s_hello: defb	"FORMAT71 - C128 CP/M double sided disk in the 1571 (drive 8, E:)"
 	defb	"Format it now (Y/N)? $"
 s_st0:	defb	0Dh,0Ah,"Drive status now: $"
 s_mode:	defb	"U0>M1 (1571 mode): $"
-s_fmt:	defb	"N0:CPM PLUS,65 (format, about 1-2 minutes) $"
+s_fmt:	defb	"N0:CPM PLUS,65 (format, about 1-2 minutes, please wait)$"
 s_stat:	defb	0Dh,0Ah,"Format status: $"
 s_cpm:	defb	"Writing boot sector, BAM and CP/M directory $"
 s_done:	defb	0Dh,0Ah,"Done. Press ^C at the prompt so CP/M logs the new disk in E:.",0Dh,0Ah,"$"
@@ -767,6 +771,7 @@ bitn:	defb	0
 tstart:	defw	0
 fastm:	defb	0
 fastreq: defb	1			; announce fast serial in bsend
+wlmax:	defw	200			; waitlong limit in 50 ms steps
 bptr:	defw	0
 blen:	defb	0
 btmp:	defb	0
