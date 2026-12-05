@@ -291,6 +291,11 @@ wire       cpu_mem_req = (mem_rd || mem_wr) && !served && !(mem_rd && rom_sel);
 
 reg  [7:0] last_out_port = 0, last_out_data = 0;
 
+// serial port (rtl/serial_port.v): its debug-window requests
+reg        ser_go = 0, ser_wait = 0;
+wire [7:0] ser_dq;
+wire       ser_done;
+
 // refresh is done inside sdram_ctl; here only the Z80 and the debug bridge share its cpu port
 always @(posedge clk_sys) begin
 	dbg_req_s <= {dbg_req_s[1:0], DBG_REQ};
@@ -314,8 +319,16 @@ always @(posedge clk_sys) begin
 		else begin dbg_rd <= ram_dout[7:0]; dbg_ack_r <= ~dbg_ack_r; end
 	end
 
-	// debug window at 0x40000000: CPU bus state, no SDRAM access
-	if (dbg_pending && DBG_ADDR[30] && !busy) begin
+	// debug window at 0x40000000: CPU bus state (offsets 000h-0FFh, repeating every 16
+	// bytes) and the serial port (100h-3FFh, rtl/serial_port.v); no SDRAM access
+	ser_go <= 0;
+	if (ser_done) begin
+		dbg_rd <= ser_dq;
+		dbg_ack_r <= ~dbg_ack_r;
+		ser_wait <= 0;
+	end else if (dbg_pending && DBG_ADDR[30] && !busy && DBG_ADDR[9:8] != 2'd0) begin
+		if (!ser_wait) begin ser_go <= 1; ser_wait <= 1; end
+	end else if (dbg_pending && DBG_ADDR[30] && !busy) begin
 		case (DBG_ADDR[3:0])
 			4'h0: dbg_rd <= A[7:0];
 			4'h1: dbg_rd <= A[15:8];
@@ -550,8 +563,23 @@ mouse_port mouse_port (
 	.q(mouse_q)
 );
 
+// serial port: Kaypro-style SIO channel A on 00h-07h, line status on E8h; the PC
+// side goes through the USB debug window (docs/SERIAL.md)
+wire  [7:0] ser_q;
+wire        ser_sel;
+serial_port serial_port (
+	.clk(clk_sys), .reset(reset), .frame(vblank_pulse),
+	.port(A[7:0]), .wr_start(io_wr && !io_wr_d), .din(cpu_do),
+	.rd_end(!io_rd && io_rd_d), .rd_port(last_rd_port),
+	.q(ser_q), .sel(ser_sel),
+	.dbg_go(ser_go), .dbg_we(DBG_WE), .dbg_a(DBG_ADDR[9:0]), .dbg_wd(DBG_WDATA),
+	.dbg_q(ser_dq), .dbg_done(ser_done)
+);
+
 always @(*) begin
 	case (A[7:0])
+		8'h00, 8'h01, 8'h02, 8'h03, 8'h04, 8'h05, 8'h06, 8'h07, 8'hE8:
+		       io_q = ser_q;
 		8'h82: io_q = t_dout;
 		8'h85: io_q = {4'h0, vctrl};
 		8'h8A: io_q = {7'd0, blk_cmd != 2'd0};

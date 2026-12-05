@@ -94,6 +94,7 @@ while data is flowing). Expected throughput is a few KB/s each way, enough for
 | Phase | State |
 |---|---|
 | S1 | done: `pc/chammodem/chamusb.py` (status, version, memory read/write, `--dump`, `--speed`). On Windows with firmware 10h: 34-byte HID reports without a report ID; read reply is `80h 20h` + 32 bytes; writes are `92h` address, `93h` with the count in the control byte, `9Fh`. Dumps match `chacocmd --dumpmem`. 500 packets/s (2.0 ms round trip), so 16 KB/s of reads; a serial poll (indexes, data, index write) gives several KB/s each way |
+| S2 | done: `rtl/serial_port.v` (two 256-byte rings, Kaypro-style SIO channel A on 00h/04h/06h, status port E8h), `tb/tb_serial.v` (3000 random bytes each way, registers, reset), `pc/chammodem/serlink.py` (PC side and an echo test), `util/sterm.asm` (STERM.COM), spec `docs/SERIAL.md`. Verified on hardware (core v0.6p5, slot 9): STERM's keys reach the PC, the PC's echo, DCD and link state reach STERM; 3952 bytes PC → STERM in 2.0 s (about 2 KB/s, including STERM's screen output) |
 
 ## Risks
 
