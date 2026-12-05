@@ -2,24 +2,26 @@
 
 A **CP/M Plus 3.0 machine** for the **Turbo Chameleon 64 V1** (Cyclone III EP3C25),
 built with [DeMiSTify](https://github.com/robinsonb5/DeMiSTify). A Z80 with
-16 MB of banked RAM, an 80×25 screen, SD-card disk images, an 11 MB RAM disk, an
-SN76489 sound chip — and **real Commodore 1571 / 1581 drives on the IEC bus**,
-which read and write C128 CP/M disks and MFM disks from other CP/M machines such
-as the Kaypro, just as C128 CP/M does.
+16 MB of banked RAM, an 80×25 screen, a 640×400 16-colour graphics screen with a
+µPD7220-compatible drawing engine and GSX, SD-card disk images, an 11 MB RAM disk, an
+SN76489 sound chip, a serial port over USB with a Hayes modem on the PC side, the
+Chameleon's real-time clock — and **real Commodore 1571 / 1581 drives on the IEC
+bus**, which read and write C128 CP/M disks and MFM disks from other CP/M machines
+such as the Kaypro, just as C128 CP/M does.
 
 It runs in its own flash slot next to your other Chameleon cores and needs no C64
 to work: use a PS/2 keyboard and the docking station, or plug the Chameleon into a
 C64 and use the C64 keyboard.
 
 ```
-Chameleon CP/M Plus BIOS v1.3 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)
+Chameleon CP/M Plus BIOS v1.5 (banked; ZPM3; M: RAM disk; sound; serial; RTC; A-D images, E:/F: 1571/1581 on IEC 8/9)
 A>
 ```
 
 ## Features
 
 - **Z80** (T80) at about 4.2 MHz, **banked CP/M Plus 3.0** with the ZPM3 BDOS (or the
-  original DRI BDOS), about 57 KB TPA.
+  original DRI BDOS), about 56 KB TPA.
 - **80×25 text** on VGA (640×400 at 70 Hz) in white, green or amber, with reverse,
   dim, blink and underline attributes and a hardware fill/copy engine for fast scrolling.
 - **Terminal emulation**: ADM-31 (as C128 CP/M) or **Kaypro '84**, including the
@@ -47,16 +49,36 @@ A>
   chimney smoke, Santa's sleigh flying past the moon, greetings and a scroller, while
   the SN76489 plays *Jingle Bells* (with sleigh bells), *We Wish You a Merry Christmas*
   and *Deck the Halls*. Merry Christmas!
+- **Graphics** (new in v0.6): 640×400 in 16 colours from 4096, behind or over the
+  text, drawn by a **µPD7220-compatible GDC** (lines, arcs, rectangles, area fill,
+  characters, read-back, scrolling) at the 7220's ports. **GSX-80** programs draw on it
+  through our own GSX-compatible `GSX.SYS` and the `DDCHAM` screen driver: lines,
+  markers, scalable text, fills, circles and arcs, cell arrays, palette and input.
+  `GSXDEMO` shows it off.
+- **PS/2 mouse** in the Chameleon's mouse port, used by the GSX locator.
+- **Serial port over USB** (new in v0.6): the Chameleon's USB cable carries a serial
+  port that CP/M sees as a Kaypro's Z80 SIO channel A, so Kaypro terminal and transfer
+  programs work; CP/M 3's `AUX:` device and `DEVICE` redirection use it too. About
+  9.5 KB/s to the PC and 6 KB/s back.
+- **ChamModem**, the PC end (Python, Windows and Linux, `pc/chammodem`): a **Hayes
+  modem** that dials telnet, raw TCP and **SSH** hosts (`ATDT bbs.example.com`), answers
+  incoming TCP calls with `RING` / `ATA` so CP/M BBS programs can take calls, keeps a
+  phonebook, and has a window with line lights, a traffic monitor and a USB debug panel.
+- **Real-time clock** (new in v0.6): `DATE` and file date stamps use the Chameleon's
+  clock chip.
 - **Joystick** (either DB9 port) mapped to keys from the OSD, so games can be
   played with a joystick.
-- **USB debugging** with `chacocmd` while the core runs (CPU address samples).
+- **USB debugging** with `chacocmd` or ChamModem while the core runs (CPU address
+  samples, memory).
 
 Hardware status: everything above is tested on real hardware except the **1581**,
-which follows C128 CP/M's driver but has not been tried on a drive yet.
+which follows C128 CP/M's driver but has not been tried on a drive yet. Kaypro serial
+programs (QTERM, IMP, Kermit) are expected to work but have not been tried yet.
 
 ## Quick start
 
-Download `cpm_chameleon64.rbf`, `CPM3A.IMG` and (optional) `RAMDISK.zip` from
+Download `cpm_chameleon64.rbf`, `CPM3A.IMG` and (optional) `RAMDISK.zip` and
+`chammodem.zip` from
 [Releases](https://github.com/omnicron-c64/cpm-chameleon64/releases), or build them yourself.
 
 1. Flash the core into a free slot (here slot 8), with the SD card **removed**:
@@ -71,13 +93,24 @@ Download `cpm_chameleon64.rbf`, `CPM3A.IMG` and (optional) `RAMDISK.zip` from
    `CPM3A.IMG` as **Drive A:**, and type **`B`** at the boot monitor.
 
 See the **[user guide](docs/USER_GUIDE.md)** for drives, formats, the utilities, the
-terminal and the OSD options.
+terminal, graphics, the serial port and the OSD options.
+
+For the serial port, run ChamModem on the PC the Chameleon's USB cable goes to
+(Python 3 with `pip install hidapi`; `pip install paramiko` for SSH; Linux also needs
+`python3-tk` and the udev rule in [docs/SERIAL.md](docs/SERIAL.md)):
+```
+python chammodem.py
+```
+Then, in CP/M, `STERM` and `ATDT host` (or any Kaypro terminal program).
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `rtl/` | the machine: `cpm_mist_top.sv` (Z80 bus, banking, I/O, IEC, disks), `text80.v` (display), `sound.v` (SN76489), T80 |
+| `rtl/` | the machine: `cpm_mist_top.sv` (Z80 bus, banking, I/O, IEC, disks), `text80.v` (display), `sdram_ctl.v`, `gfx_video.v` and `gdc7220.v` (graphics), `sound.v` (SN76489), `serial_port.v`, `mouse_port.v`, T80 |
+| `tb/` | Verilog testbenches (SDRAM, graphics, GDC against a Python model, mouse, serial) |
+| `gsx/` | GSX: `GSX.SYS` runtime, `DDCHAM` screen driver, program loader, `GSXDEMO` |
+| `pc/chammodem/` | ChamModem, the PC side of the serial port (Python), with its tests |
 | `chameleon64/` | Chameleon V1 board glue (from [c64-chameleon64](https://github.com/omnicron-c64/c64-chameleon64)) |
 | `firmware/` | DeMiSTify controller configuration |
 | `rom/monitor.asm` | boot monitor (8 KB ROM: boot, disk and IEC diagnostics) |
@@ -85,7 +118,7 @@ terminal and the OSD options.
 | `util/` | CP/M utilities (`*.COM`) and BASIC examples, all z80asm source |
 | `tools/` | build scripts, generators and test harnesses (many run the real Z80 code under RunCPM) |
 | `patches/` | the DeMiSTify patch this core is built with |
-| `docs/` | [user guide](docs/USER_GUIDE.md), [building](docs/BUILDING.md) |
+| `docs/` | [user guide](docs/USER_GUIDE.md), [building](docs/BUILDING.md), [graphics controller](docs/GDC7220.md), [serial port](docs/SERIAL.md), development plans |
 | `ARCHITECTURE.md` | hardware design, memory map and I/O ports |
 
 ## Building
@@ -106,6 +139,10 @@ Details: **[docs/BUILDING.md](docs/BUILDING.md)**.
   1571 GCR layout, fast serial/burst protocol and the MFM format table.
 - 8×16 font from the Linux console font Lat15-VGA16 by Dmitry Bolkhovityanov
   (see `rtl/FONT_LICENSE.txt`).
+- GSX-80 by Digital Research: our `GSX.SYS` and driver follow its published interface
+  (John Elliott's documentation at seasip.info); DRI's GSX binaries are not included.
+  GSXTEST by John Elliott was used for testing.
+- ChamModem uses hidapi (cython-hidapi) and, for SSH, paramiko.
 - Tested with RunCPM by Marcelo Dantas, z80asm by Bas Wijnen and cpmtools by
   Michael Haardt.
 

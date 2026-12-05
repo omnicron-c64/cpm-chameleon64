@@ -183,8 +183,8 @@ What the driver offers: lines in 6 styles, 6 marker types, text in 8 sizes (16 t
 128 pixels high) at 0°, 90°, 180° and 270°, filled areas (solid, 6 patterns, 6 hatches),
 bars, arcs, pie slices, circles, cell arrays (also read back), the palette, a crosshair
 locator moved with the cursor keys (8 pixels per key, any other key picks the point)
-or with a PS/2 mouse in the Chameleon's mouse port (any button picks the point; core
-v0.6p4 and later), and valuator, choice and string input from the keyboard. Open Workstation clears the
+or with a PS/2 mouse in the Chameleon's mouse port (any button picks the point), and
+valuator, choice and string input from the keyboard. Open Workstation clears the
 graphics screen and turns it on; Close Workstation turns it off again.
 
 ## Keyboard and joystick
@@ -201,7 +201,7 @@ System): write the chip's own command bytes. Any write to port `E1h` sounds the 
 `util/snd.inc` and `util/notes.inc` have helpers and a note table for assembler
 programs; `SNBASIC.BAS` shows the same from BASIC.
 
-## Serial port (core v0.6p5 and later)
+## Serial port
 
 The serial port runs over the Chameleon's USB cable: its other end is a Python program
 on the PC (`pc/chammodem`, Windows and Linux, needs `pip install hidapi`). CP/M sees
@@ -281,10 +281,11 @@ it). bash's bracketed-paste codes (`ESC [?2004h/l`) are taken out, since a CP/M
 screen would show them. SSH host keys not in the system's `known_hosts` are accepted
 on the first call and kept in `~/.chammodem_known_hosts`; a changed key is refused.
 
-## Clock (core v0.6p6 and later)
+## Clock
 
 `DATE` shows the time from the Chameleon's real-time clock, and files get date stamps
-when they are enabled with `INITDIR` and `SET [CREATE=ON,UPDATE=ON]`. Set the clock
+when they are enabled with `INITDIR` (part of DRI's CP/M 3 distribution, not on A:)
+and `SET [CREATE=ON,UPDATE=ON]`. Set the clock
 outside CP/M (for example from the Chameleon's C64-mode menu): `DATE SET` changes the
 time only until the next `DATE` reads the clock again, because the core can read the
 clock chip but not write it.
@@ -294,4 +295,6 @@ clock chip but not write it.
 With the Chameleon's USB cable connected, `chacocmd --addr 0x40000000 --len 0x40 --dumpmem`
 returns live Z80 address samples (bytes 0/1 address, 2 bank, 3 bus status, 4/5 last OUT
 port and data; the pattern repeats every 16 bytes). `tools/addr2sym.py` maps them to
-BIOS symbols. Flash only after `chacocmd --start 0`, with the SD card out.
+BIOS symbols. ChamModem's USB debug tab shows the same samples, memory and the serial
+registers without `chacocmd`; press Release USB there before using `chacocmd`. Flash
+only after `chacocmd --start 0`, with the SD card out.

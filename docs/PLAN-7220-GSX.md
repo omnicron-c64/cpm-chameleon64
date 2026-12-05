@@ -71,7 +71,8 @@ driver so GSX programs draw in colour. Target: core v0.6.
   source file.
 
 ### 5. Integration and release
-- `mksys.sh` always adds our `GSX.SYS`, `DDCHAM.PRL`, `ASSIGN.SYS` and `GSXDEMO.COM`; `GSXTEST.COM` only with `WITH_GSX=1` and a local `extern/gsx`; docs; core v0.6 + BIOS v1.4.
+- `mksys.sh` always adds our `GSX.SYS`, `DDCHAM.PRL`, `ASSIGN.SYS` and `GSXDEMO.COM`; `GSXTEST.COM` only with `WITH_GSX=1` and a local `extern/gsx`; docs; core v0.6 + BIOS v1.4 (v1.5 after the serial port and
+clock of `PLAN-SERIAL.md`, which were added before this release).
 
 ## Risks
 - The SDRAM rewrite touches everything: done first and regression-tested alone.
@@ -90,4 +91,4 @@ driver so GSX programs draw in colour. Target: core v0.6.
 | 4 | done in simulation: `gsx/ddcham.asm` (DDCHAM.PRL), `ASSIGN.SYS`, `GSX.SYS` built from the DRI source, `tools/gsxtest.sh` + `tools/gsxsim.py` (GSXTEST line, marker, text, fill, GDP, colour and cell array screens rendered by the model); verified on hardware (core v0.6p3, slot 9): GSXTEST read cell array (A2) and locator with crosshair (I1) work |
 | 4b | done in simulation: our `GSX.SYS` (`gsx/gsx.asm`), loader `gsx/gsxldr.asm` + `tools/gengraf.py`, `GSXDEMO.COM`; GSXTEST draws the same GDC log with our GSX.SYS as with DRI's; verified on hardware (core v0.6p3, slot 9): GSXDEMO works |
 | 4c | done in simulation: PS/2 mouse (controller firmware `PS2_MOUSE`, `rtl/mouse_port.v` on ports $DC–$DF, `tb/tb_mouse.v`), DDCHAM locator and escape 16 use it; verified on hardware (core v0.6p4, slot 9): GSXTEST I1 and I2 follow the mouse, left and right buttons end input with 32 and 33, E3 reports 1 |
-| 5 | not started |
+| 5 | done: README, ARCHITECTURE and guides updated for v0.6; the release core is the v0.6p6 build (no core source changed since; byte-identical `.rbf`), BIOS v1.5; the release `CPM3A.IMG` is built without `WITH_GSX`, so it has our `GSX.SYS`, `DDCHAM.PRL`, `ASSIGN.SYS` and `GSXDEMO.COM` but no GSXTEST and nothing of DRI's GSX |

@@ -1,8 +1,8 @@
 # Serial port over USB: specification
 
-Core v0.6p5 and later. The serial port has no connector of its own: its other end is a
-program on the PC connected to the Chameleon's USB port (`pc/chammodem`). Plan and
-status: `docs/PLAN-SERIAL.md`.
+Core v0.6 and later. The serial port has no connector of its own: its other end is a
+program on the PC connected to the Chameleon's USB port (`pc/chammodem`, ChamModem;
+how to use it: `docs/USER_GUIDE.md`). Plan and status: `docs/PLAN-SERIAL.md`.
 
 ## Z80 ports
 
@@ -32,7 +32,7 @@ boot: console on CRT, AUX on SIO, LST on nothing. Output to SIO is dropped while
 `E8h` bit 4 is 0 (no PC program), so a redirected console cannot hang. DEVINI writes
 the baud setting to port `00h` (Kaypro code) for the PC program to see.
 
-## Real-time clock (core v0.6p6)
+## Real-time clock
 
 Not part of the serial port, but added with it: the controller firmware reads the
 Chameleon's RTC chip (PCF2123 on the SPI bus, `CONFIG_RTC`, `firmware/overrides.c`)
@@ -78,3 +78,22 @@ On Linux the PC program needs access to the Chameleon's hidraw device, for examp
 with `/etc/udev/rules.d/60-chameleon.rules`:
 
     KERNEL=="hidraw*", ATTRS{idVendor}=="18d8", ATTRS{idProduct}=="201d", MODE="0666"
+
+then `udevadm control --reload` and replug the Chameleon.
+
+## PC program (`pc/chammodem`)
+
+| File | Contents |
+|---|---|
+| `chamusb.py` | USB layer: HID packets, memory read and write; `--dump`, `--speed` |
+| `serlink.py` | the rings and lines above; echo and speed tests for STERM and SERTEST |
+| `telnet.py` | telnet option answers, IAC and CR NUL handling |
+| `bridge.py` | serial ↔ one connection (TCP socket or SSH channel); `--connect`, `--listen` |
+| `sshconn.py` | SSH sessions (paramiko, optional) |
+| `modem.py` | Hayes modem: AT commands, dialling, `+++`, RING and answer, phonebook |
+| `chammodem.py` | the window (Tkinter), `--nogui`, `--demo` |
+| `testserver.py` | a local telnet server (127.0.0.1:2323) for tests |
+| `test_*.py` | offline tests: `python -m unittest discover -p "test_*.py"` |
+
+Requirements: Python 3.8 or later, `hidapi`; `paramiko` for SSH; Tkinter for the
+window (part of Python on Windows, `python3-tk` on Debian and Ubuntu).
