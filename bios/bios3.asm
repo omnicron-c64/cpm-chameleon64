@@ -2683,11 +2683,11 @@ bimglog: out	(DSEL),a
 	jr	z,il_gcr
 	ld	de,1600
 	call	il_cmp
-	jr	z,il_d81
+	jp	z,il_d81
 	ld	de,4000h		; smaller than 8 MB and unknown: refuse it
 	or	a			; rather than write over a foreign image
 	sbc	hl,de
-	jr	c,il_bad
+	jp	c,il_bad
 il_nat:	ld	de,dpb
 	ld	a,IMGNAT
 	jr	il_set
@@ -2782,7 +2782,7 @@ bimgio:	ld	(fop),a
 	cp	IMGD81
 	jp	z,id81
 	cp	IMGKAY
-	jr	nz,ig1
+	jp	nz,ig1
 	; Kaypro: one 512-byte sector = one block, track * 10 + sector
 	ld	hl,512
 	ld	(fsize),hl
@@ -2906,14 +2906,14 @@ id81:	ld	hl,1024
 	ld	(fsize),hl
 	ld	a,(fop)
 	or	a
-	jr	z,id1
+	jr	z,d81x1
 	ld	de,f71buf
 	call	ig_fromdma
-id1:	ld	a,(curtrk)
+d81x1:	ld	a,(curtrk)
 	cp	78
-	jr	c,id2
+	jr	c,d81x2
 	inc	a
-id2:	ld	l,a			; HL = (t' * 5 + s) * 2
+d81x2:	ld	l,a			; HL = (t' * 5 + s) * 2
 	ld	h,0
 	ld	d,h
 	ld	e,l
@@ -2929,9 +2929,9 @@ id2:	ld	l,a			; HL = (t' * 5 + s) * 2
 	ld	(fbp),de
 	ld	a,2
 	ld	(fcnt),a
-id3:	ld	a,(fop)
+d81x3:	ld	a,(fop)
 	or	a
-	jr	nz,id4
+	jr	nz,d81x4
 	ld	hl,(fnr)		; read block -> f71buf half
 	call	blkrd
 	jp	c,ig_err
@@ -2939,15 +2939,15 @@ id3:	ld	a,(fop)
 	ld	de,(fbp)
 	ld	bc,512
 	ldir
-	jr	id5
-id4:	ld	hl,(fbp)		; f71buf half -> block
+	jr	d81x5
+d81x4:	ld	hl,(fbp)		; f71buf half -> block
 	ld	de,blkbuf
 	ld	bc,512
 	ldir
 	ld	hl,(fnr)
 	call	blkwr
 	jp	c,ig_err
-id5:	ld	hl,(fbp)
+d81x5:	ld	hl,(fbp)
 	inc	h
 	inc	h
 	ld	(fbp),hl
@@ -2956,7 +2956,7 @@ id5:	ld	hl,(fbp)
 	ld	(fnr),hl
 	ld	hl,fcnt
 	dec	(hl)
-	jr	nz,id3
+	jr	nz,d81x3
 	ld	a,(fop)
 	or	a
 	ld	hl,f71buf
