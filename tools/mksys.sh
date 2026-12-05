@@ -112,11 +112,11 @@ fi
 # Teledisk images for IMGWRITE (kept outside the repo: /root/kaypro). Off by
 # default: mount the .TD0 in an OSD slot and run IMGWRITE B: instead.
 # WITH_TD0=1 tools/mksys.sh copies them onto drive A.
-[ " \ = 1 ] && for f in /root/kaypro/*.td0; do
+if [ "${WITH_TD0:-0}" = 1 ]; then for f in /root/kaypro/*.td0; do
   [ -f "$f" ] || continue
   n=$(basename $f .td0 | tr -d '-' | tr a-z A-Z | cut -c1-8)
   cpmcp -f chameleon8m $IMG $f 0:$n.TD0
-done
+done; fi
 cpmls -f chameleon8m -D $IMG | head -30
 ls -l $IMG
 cmp -n $(stat -c %s $OUT/CPM3.SYS) $IMG $OUT/CPM3.SYS && echo "boot tracks hold CPM3.SYS"
