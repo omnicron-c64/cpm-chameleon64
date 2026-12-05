@@ -227,6 +227,7 @@ On the PC (in `pc/chammodem`):
 
 | Command | Effect |
 |---|---|
+| `python modem.py` | Hayes modem on the serial port (below); takes calls on port 6400 (`--listen PORT`, `--listen 0` for none, `--bind 127.0.0.1` for this PC only) |
 | `python bridge.py --connect host[:port]` | connect the serial port to a telnet host (port 23 by default); `--raw` for plain TCP |
 | `python bridge.py --listen 6400` | take incoming telnet calls on port 6400; carrier (DCD) is on during a call |
 | `python serlink.py --echo 600` | echo test for `STERM` |
@@ -235,6 +236,46 @@ On the PC (in `pc/chammodem`):
 
 Only one program can use the USB link at a time: stop these before running `chacocmd`
 or flashing.
+
+### The modem (`modem.py`)
+
+Terminal and BBS programs talk to it with AT commands, as to a Hayes modem:
+
+| Command | Effect |
+|---|---|
+| `ATDT host[:port]` | telnet call (port 23 by default); `ATDP` and `ATD` are the same |
+| `ATDT raw:host:port` | plain TCP call, no telnet handling |
+| `ATDT ssh:user@host[:port]` | SSH session (needs `pip install paramiko`; key or agent login, or a password in the phonebook) |
+| `ATDT 5551234`, `ATDS name` | phonebook entry |
+| `+++` | back to command mode during a call (1 s pause before and after; S12) |
+| `ATO` / `ATH` | back online / hang up |
+| `ATA` | answer a call (`RING` appears every 6 s); `ATS0=n` answers after n rings |
+| `ATZ`, `AT&F`, `AT&W` | stored settings, factory settings, store the settings |
+| `ATE0/1`, `ATQ0/1`, `ATV0/1`, `ATX0-4` | echo, quiet, word or number results, result set |
+| `AT&C1` / `AT&C0` | carrier (DCD) follows the call / always on |
+| `AT&D0-3` | dropping DTR: ignored / command mode / hang up / hang up and reset |
+| `ATSn=v`, `ATSn?`, `AT&V`, `ATI` | S-registers, settings, version |
+| `A/` | repeat the last command |
+
+Results are `OK`, `CONNECT 9600` (the baud rate CP/M set), `RING`, `NO CARRIER`,
+`ERROR`, `BUSY` (refused) and `NO ANSWER` (timeout, S7 seconds). Any key cancels a
+dial. A second caller during a call gets a busy message; an unanswered caller is
+sent away after 10 rings.
+
+Settings and the phonebook live in `~/.chammodem.json`:
+
+    {
+      "listen": 6400,
+      "phonebook": {
+        "555-1234": {"host": "bbs.example.com", "port": 23},
+        "unix":     {"host": "myserver", "type": "ssh", "user": "me", "key": "~/.ssh/id_ed25519"},
+        "raw":      {"host": "10.0.0.5", "port": 5000, "type": "raw"}
+      },
+      "term": "vt100", "columns": 80, "rows": 24
+    }
+
+SSH host keys not in the system's `known_hosts` are accepted on the first call and
+kept in `~/.chammodem_known_hosts`; a changed key is refused.
 
 ## Clock (core v0.6p6 and later)
 
