@@ -1794,7 +1794,7 @@ scrlup:	ld	hl,80
 	ld	de,0
 	ld	bc,1920
 	call	bigcopy
-	ld	hl,880h			; attributes
+	ld	hl,850h			; attributes, row 1 (800h + 80)
 	ld	de,800h
 	ld	bc,1920
 	call	bigcopy
@@ -1850,7 +1850,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v1.2 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.3 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
