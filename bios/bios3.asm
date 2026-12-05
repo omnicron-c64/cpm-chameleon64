@@ -1471,7 +1471,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.7 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.8 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -2656,6 +2656,7 @@ sb5:	ld	de,40
 IMGNAT:	equ	0
 IMGKAY:	equ	1
 IMGGCR:	equ	2
+IMGD81:	equ	3			; C128 CP/M 1581 .d81 (1600 blocks, BAM full)
 
 ; login of drive A = (curdsk) 0..3: set imgtypt[d] and the drive's DPB
 bimglog: out	(DSEL),a
@@ -2680,6 +2681,9 @@ bimglog: out	(DSEL),a
 	ld	de,683
 	call	il_cmp
 	jr	z,il_gcr
+	ld	de,1600
+	call	il_cmp
+	jr	z,il_d81
 	ld	de,4000h		; smaller than 8 MB and unknown: refuse it
 	or	a			; rather than write over a foreign image
 	sbc	hl,de
@@ -2707,6 +2711,24 @@ il_gcr:	ld	hl,0			; boot sector: block 0, first half
 	jr	z,il_g2
 	ld	de,dpbss
 il_g2:	ld	a,IMGGCR
+	jr	il_set
+	; .d81: a C128 CP/M 1581 disk has no free block in the 1581 BAM
+	; (logical track 40 sector 1 and 2 = block 780 second half, block 781
+	; first half; one free-count byte per track at +16, +22, ...)
+il_d81:	ld	hl,780
+	call	blkrd
+	jr	c,il_bad
+	ld	hl,blkbuf+256+16
+	call	il_free
+	jr	nz,il_bad
+	ld	hl,781
+	call	blkrd
+	jr	c,il_bad
+	ld	hl,blkbuf+16
+	call	il_free
+	jr	nz,il_bad
+	ld	de,dpb81
+	ld	a,IMGD81
 il_set:	push	de			; DE = DPB to install, A = type
 	ld	hl,imgtypt
 	ld	c,a
@@ -2730,6 +2752,15 @@ il_s2:	ex	de,hl
 	ret
 il_bad:	ld	hl,0			; HL = 0: select error
 	ret
+; Z if the 40 free-count bytes at HL, 6 apart, are all zero
+il_free: ld	b,40
+	ld	de,6
+	xor	a
+if1:	or	(hl)
+	add	hl,de
+	djnz	if1
+	or	a
+	ret
 ; Z if HL = DE (HL kept)
 il_cmp:	push	hl
 	or	a
@@ -2748,6 +2779,8 @@ bimgio:	ld	(fop),a
 	ld	d,0
 	add	hl,de
 	ld	a,(hl)
+	cp	IMGD81
+	jp	z,id81
 	cp	IMGKAY
 	jr	nz,ig1
 	; Kaypro: one 512-byte sector = one block, track * 10 + sector
@@ -2864,6 +2897,71 @@ ig6:	ld	hl,(fbp)
 	ld	hl,f71buf
 	jp	z,ig_todma		; read: deliver the 1 KB
 	xor	a			; write: done
+	ret
+
+; .d81: CP/M track t, 1 KB sector s (0..4) is linear in the image, at
+; (t' * 5 + s) KB with t' = t + 1 from track 78 on (the skipped half
+; cylinder is logical track 40 sectors 0-19: the 1581 directory).  Two blocks.
+id81:	ld	hl,1024
+	ld	(fsize),hl
+	ld	a,(fop)
+	or	a
+	jr	z,id1
+	ld	de,f71buf
+	call	ig_fromdma
+id1:	ld	a,(curtrk)
+	cp	78
+	jr	c,id2
+	inc	a
+id2:	ld	l,a			; HL = (t' * 5 + s) * 2
+	ld	h,0
+	ld	d,h
+	ld	e,l
+	add	hl,hl
+	add	hl,hl
+	add	hl,de
+	ld	a,(cursec)
+	ld	e,a
+	add	hl,de
+	add	hl,hl
+	ld	(fnr),hl
+	ld	de,f71buf
+	ld	(fbp),de
+	ld	a,2
+	ld	(fcnt),a
+id3:	ld	a,(fop)
+	or	a
+	jr	nz,id4
+	ld	hl,(fnr)		; read block -> f71buf half
+	call	blkrd
+	jp	c,ig_err
+	ld	hl,blkbuf
+	ld	de,(fbp)
+	ld	bc,512
+	ldir
+	jr	id5
+id4:	ld	hl,(fbp)		; f71buf half -> block
+	ld	de,blkbuf
+	ld	bc,512
+	ldir
+	ld	hl,(fnr)
+	call	blkwr
+	jp	c,ig_err
+id5:	ld	hl,(fbp)
+	inc	h
+	inc	h
+	ld	(fbp),hl
+	ld	hl,(fnr)
+	inc	hl
+	ld	(fnr),hl
+	ld	hl,fcnt
+	dec	(hl)
+	jr	nz,id3
+	ld	a,(fop)
+	or	a
+	ld	hl,f71buf
+	jp	z,ig_todma
+	xor	a
 	ret
 
 ; HL = linear 256-byte sector index of track B (1..70), sector C in a
