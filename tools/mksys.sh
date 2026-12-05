@@ -109,8 +109,10 @@ f.write(b'CHAMRAMIMG01'.ljust(512, b'\\0'))
 f.truncate(12 * 1024 * 1024)
 "
 fi
-# disk images to write with IMGWRITE (kept outside the repo: /root/kaypro)
-for f in /root/kaypro/*.td0; do
+# Teledisk images for IMGWRITE (kept outside the repo: /root/kaypro). Off by
+# default: mount the .TD0 in an OSD slot and run IMGWRITE B: instead.
+# WITH_TD0=1 tools/mksys.sh copies them onto drive A.
+[ " \ = 1 ] && for f in /root/kaypro/*.td0; do
   [ -f "$f" ] || continue
   n=$(basename $f .td0 | tr -d '-' | tr a-z A-Z | cut -c1-8)
   cpmcp -f chameleon8m $IMG $f 0:$n.TD0
