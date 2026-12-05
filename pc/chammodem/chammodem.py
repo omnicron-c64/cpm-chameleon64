@@ -128,7 +128,7 @@ class App:
         self._build_log(nb)
 
         self.attach()
-        root.after(10, self.tick)
+        self.after_id = root.after(10, self.tick)
 
     # ----- window parts
     def _build_status(self):
@@ -343,7 +343,7 @@ class App:
         if now - self.t_status > 0.2:
             self.t_status = now
             self.update_status()
-        self.root.after(delay, self.tick)
+        self.after_id = self.root.after(delay, self.tick)
 
     def update_status(self):
         m = self.modem
@@ -598,6 +598,7 @@ class App:
             print(line, end="", flush=True)
 
     def quit(self):
+        self.root.after_cancel(self.after_id)
         self.detach("closing")
         self.root.destroy()
 
