@@ -2,8 +2,8 @@
 # Run the BIOS's own linear-image address code (idlin: skew, C64 track skip,
 # GCR layout, block / offset) under RunCPM for every track and sector of each
 # format, and compare with a Python model.
+. "$(dirname "$0")/env.sh"
 set -e
-C=/root/chameleon/cpm
 T=/tmp/lint
 rm -rf $T; mkdir -p $T/A/0
 python3 - $C/disk/bios3_gen.asm > $T/h.asm <<'PY'
@@ -100,7 +100,7 @@ ofs:\tdefw\t0
 stk:''')
 PY
 z80asm -o $T/A/0/LINT.COM $T/h.asm
-cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $T/
+cp $RUNCPM/RunCPM/RunCPM $RUNCPM/CCP/CCP-DR.* $T/
 ( cd $T && { printf 'LINT\r'; sleep 6; } | timeout 30 ./RunCPM > run.out 2>&1 || true )
 tr -d '\r' < $T/run.out | grep -a -E '^[0-9A-F]{4} [0-9A-F]{4}$' > $T/z80.txt
 python3 - $T/z80.txt <<'PY'

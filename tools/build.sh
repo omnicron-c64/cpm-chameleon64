@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the CP/M core for the Chameleon V1 (firmware + Quartus), 64-bit Quartus.
+. "$(dirname "$0")/env.sh"
 export QUARTUS_64BIT=1
-C=/root/chameleon/cpm
 cd $C || exit 1
 make BOARDS=chameleon64 firmware > fw.log 2>&1; echo "FW_EXIT=$?"
 grep -iE 'error|overflow' fw.log | head -5; ls -l firmware/controller.bin 2>/dev/null

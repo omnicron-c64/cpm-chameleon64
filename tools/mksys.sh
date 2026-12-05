@@ -2,13 +2,11 @@
 # Build the CP/M Plus system disk image for the Chameleon CP/M core.
 #   bios/bios3.asm --mkspr--> BNKBIOS3.SPR --GENCPM (RunCPM)--> CPM3.SYS
 #   8 MB image: CPM3.SYS in the 2 reserved tracks, CCP.COM + DRI utilities on A:
+. "$(dirname "$0")/env.sh"
 set -e
-C=/root/chameleon/cpm
-DRI=/root/cpm3dl/cpm3bin
 # BDOS: ZPM3 (Simeon Cran, Z80 CP/M 3 BDOS replacement) unless BDOS=dri
-ZPM=/root/zpm3/zpm3n10
 if [ "${BDOS:-zpm3}" = dri ]; then BD=$DRI; else BD=$ZPM; fi
-R=/root/cpmrun
+R=$WORK/cpmrun
 OUT=$C/disk
 mkdir -p $OUT
 
@@ -26,7 +24,7 @@ python3 $C/tools/mkspr.py $OUT/bios3_gen.asm $OUT/BNKBIOS3.SPR --split bnkbase
 
 # GENCPM under RunCPM: every answer is the default (see tools/gencpm_probe.sh for the dialogue)
 rm -rf $R; mkdir -p $R/A/0
-cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $R/
+cp $RUNCPM/RunCPM/RunCPM $RUNCPM/CCP/CCP-DR.* $R/
 cp $DRI/GENCPM.COM $OUT/BNKBIOS3.SPR $R/A/0/
 cp $BD/[Rr][Ee][Ss][Bb][Dd][Oo][Ss]3.[Ss][Pp][Rr] $R/A/0/RESBDOS3.SPR
 cp $BD/[Bb][Nn][Kk][Bb][Dd][Oo][Ss]3.[Ss][Pp][Rr] $R/A/0/BNKBDOS3.SPR
@@ -91,9 +89,9 @@ for a in $C/util/*.asm; do
 done
 # ZPM3 extras on A: ZCCP (opt-in: REN DRICCP.COM=CCP.COM, REN CCP.COM=ZCCP.COM),
 # its environment segment and loader, ZPM3 utilities and documentation
-if [ -d /root/zpm3/zccp0293 ]; then
-  cpmcp -f chameleon8m $IMG /root/zpm3/zccp0293/ccp.com 0:ZCCP.COM
-  for f in zinstal.zpm loadseg.com rsxdir.com diskinfo.com zccp.txt; do cpmcp -f chameleon8m $IMG /root/zpm3/zccp0293/$f 0:$(echo $f | tr a-z A-Z); done
+if [ -d $ZCCP ]; then
+  cpmcp -f chameleon8m $IMG $ZCCP/ccp.com 0:ZCCP.COM
+  for f in zinstal.zpm loadseg.com rsxdir.com diskinfo.com zccp.txt; do cpmcp -f chameleon8m $IMG $ZCCP/$f 0:$(echo $f | tr a-z A-Z); done
   for f in autotog.com clrhist.com setz3.com zpm3.txt; do cpmcp -f chameleon8m $IMG $ZPM/$f 0:$(echo $f | tr a-z A-Z); done
 fi
 # BASIC examples (util/*.bas)
@@ -109,10 +107,10 @@ f.write(b'CHAMRAMIMG01'.ljust(512, b'\\0'))
 f.truncate(12 * 1024 * 1024)
 "
 fi
-# Teledisk images for IMGWRITE (kept outside the repo: /root/kaypro). Off by
+# Teledisk images for IMGWRITE (kept outside the repo: $KAYPRO). Off by
 # default: mount the .TD0 in an OSD slot and run IMGWRITE B: instead.
 # WITH_TD0=1 tools/mksys.sh copies them onto drive A.
-if [ "${WITH_TD0:-0}" = 1 ]; then for f in /root/kaypro/*.td0; do
+if [ "${WITH_TD0:-0}" = 1 ]; then for f in $KAYPRO/*.td0; do
   [ -f "$f" ] || continue
   n=$(basename $f .td0 | tr -d '-' | tr a-z A-Z | cut -c1-8)
   cpmcp -f chameleon8m $IMG $f 0:$n.TD0

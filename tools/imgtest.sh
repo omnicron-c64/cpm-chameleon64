@@ -3,14 +3,14 @@
 #   .TD0 and the same disk as .IMD  -> must equal tools/td0ref.py output
 #   raw Kaypro .IMG                 -> must equal the logical image in Kaypro
 #                                      sector order (0 8 3 6 1 9 4 7 2 5)
-C=/root/chameleon/cpm
+. "$(dirname "$0")/env.sh"
 R=/tmp/imgrun
 set -e
 ( cd $C/util && z80asm -o /tmp/IMGWRITE.COM imgwrite.asm )
 rm -rf $R; mkdir -p $R/A/0
-cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $R/
+cp $RUNCPM/RunCPM/RunCPM $RUNCPM/CCP/CCP-DR.* $R/
 cp /tmp/IMGWRITE.COM $R/A/0/
-cd /root/kaypro
+cd $KAYPRO
 names=""
 for f in *.td0; do
   n=$(basename $f .td0 | tr -d '-' | tr a-z A-Z | cut -c1-8)

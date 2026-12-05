@@ -2,8 +2,8 @@
 # Build XMAS.COM with SIM = 1, run it under RunCPM for N frames and render
 # the resulting VRAM (chars + attributes) like rtl/text80.v does.
 # usage: tools/xmastest.sh frames out.png
+. "$(dirname "$0")/env.sh"
 set -e
-C=/root/chameleon/cpm
 T=/tmp/xmt
 N=${1:-600}
 rm -rf $T; mkdir -p $T/A/0 $T/src
@@ -12,7 +12,7 @@ sed -e 's/^SIM:\tequ\t0/SIM:\tequ\t1/' -e "s/^SIMFR:\tequ\t.*/SIMFR:\tequ\t$N/" 
 grep -q '^SIM:.equ.1' $T/src/xmas.asm
 (cd $T/src && z80asm -o $T/A/0/XMAS.COM xmas.asm)
 ls -l $T/A/0/XMAS.COM
-cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $T/
+cp $RUNCPM/RunCPM/RunCPM $RUNCPM/CCP/CCP-DR.* $T/
 ( cd $T && { printf 'XMAS\r'; sleep 8; } | timeout 30 ./RunCPM > run.out 2>&1 || true )
 ls -l $T/A/0/XMAS.VRM
 python3 - $T/A/0/XMAS.VRM ${2:-/tmp/xmas.png} <<'PY'

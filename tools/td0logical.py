@@ -2,7 +2,7 @@
 """Convert a TD0 to a raw image in logical order (cylinder, head, sector id
 ascending), only real tracks (< 40, MFM). usage: td0logical.py in.td0 out.img"""
 import sys
-src = open('/root/chameleon/cpm/tools/td0ref.py').read().replace('\nmain()\n', '\n')
+src = open(__import__('os').path.join(__import__('os').path.dirname(__file__), 'td0ref.py')).read().replace('\nmain()\n', '\n')
 g = {}
 exec(compile(src, 'td0ref', 'exec'), g)
 raw = open(sys.argv[1], 'rb').read()

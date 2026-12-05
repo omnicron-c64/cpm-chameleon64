@@ -1,0 +1,175 @@
+# User guide
+
+## Starting up
+
+1. Start the core from the Chameleon menu with the SD card inserted.
+2. Open the OSD and mount the system disk `CPM3A.IMG` as **Drive A:**.
+3. At the boot monitor prompt type **`B`** to load CP/M 3 from drive A. (`?` lists the
+   other monitor commands: block dump, IEC status and directory, and so on.)
+
+The sign-on shows the BIOS version, then the `A>` prompt. A keyboard is needed: a
+PS/2 keyboard on the docking station, or the C64 keyboard when the Chameleon sits in a
+C64's cartridge port.
+
+## OSD options
+
+| Option | Choices | Notes |
+|---|---|---|
+| Drive A: | `.IMG` `.DSK` `.CPM` | the system disk (8 MB native format) |
+| Drive B: – D: | `.IMG` `.DSK` `.CPM` `.TD0` `.IMD` `.D64` `.D71` `.D81` `.PO` | data disks in many formats, see below; `.TD0`/`.IMD` are for `IMGWRITE B:` |
+| Screen colour | White, Green, Amber | |
+| Joystick keys | Cursor ^E^X^S^D, Numbers 8 2 4 6, I J K L, Off | both DB9 ports, merged |
+| Joystick fire | Space, Return | |
+| Chars 80-FF | Kaypro graphics, Latin-1 | how characters 80h–FFh are drawn |
+| Terminal | ADM-31 (C128), Kaypro | escape sequences, see below |
+| Reset | | restarts the Z80; the RAM disk M: is kept |
+
+Programs that detect the terminal at start-up (Aliens, for example) must be restarted
+after you change the Terminal option.
+
+## Drives
+
+| Drive | What | Format |
+|---|---|---|
+| A: | SD image in OSD slot 0 | native 8 MB (system disk) |
+| B: – D: | SD images in OSD slots 1–3 | native, or a foreign format (below) |
+| E: | real drive, IEC device 8 | 1571 or 1581 |
+| F: | real drive, IEC device 9 | 1571 or 1581 |
+| M: | RAM disk in SDRAM | about 11 MB, 4 KB blocks, 512 directory entries |
+
+### Image formats on B: – D:
+
+The format is chosen from the image size when the drive is first used:
+
+| Image | Size (512-byte blocks) | Format |
+|---|---|---|
+| Kaypro II (SSDD) | 400 | 40 tracks × 10 × 512, skewed |
+| Kaypro 4 (DSDD) | 800 | as Kaypro II, both sides |
+| C128 CP/M `.d64` / `.d71` | 341 / 683 | GCR images with the C128 CP/M boot sector |
+| C128 CP/M `.d81` | 1600 | 1581 layout |
+| Apple II CP/M (DOS order) | 280 | 35 tracks × 16 × 256 |
+| IBM 3740 8" SSSD | 500 | 77 tracks × 26 × 128, skew 6 |
+| native | 16384 (8 MB) | like drive A: |
+
+Images whose size is ambiguous need **`SETFMT`**:
+
+```
+SETFMT              show the format of every slot
+SETFMT B: QX10      Epson QX-10 (same size as a Kaypro 4)
+SETFMT C: C64       C64 CP/M .d64 (same size as a plain CBM disk)
+SETFMT D: APPLEPO   Apple II CP/M in ProDOS order (.po)
+SETFMT B: AUTO      back to automatic
+```
+
+Names: `AUTO NATIVE KAYPRO2 KAYPRO4 QX10 C128 C1581 C64 APPLE APPLEPO IBM8`.
+The setting lasts until a reset. Unknown sizes and plain (non-CP/M) `.d64` images are
+refused instead of being misread.
+
+### Real drives on E: and F:
+
+Connect a 1571 (device 8) or a second drive (device 9) to the Chameleon's IEC socket.
+The BIOS talks C128 fast serial and burst mode, and detects the disk on each login:
+
+- **C128 CP/M GCR disks**, single or double sided.
+- **MFM disks** in the formats C128 CP/M knows: Kaypro II and IV, Osborne DD,
+  Epson QX-10 and Euro, IBM-8 SS and DS, Slicer.
+- **1581** disks in the C128 CP/M 1581 format (implemented, not yet tried on a drive).
+
+`FORMAT71` makes a blank double-sided C128 CP/M disk in the 1571 on device 8.
+
+### RAM disk M:
+
+M: lives in SDRAM banks 17–255 and survives a reset (not power-off). To keep it:
+
+1. Put a `RAMDISK.IMG` (12 MB, made by `tools/mksys.sh`) on the SD card and mount it in a
+   slot, for example Drive D:.
+2. `MSAVE` writes M: to it (`MSAVE D:` to name the slot).
+3. At the next power-on a mounted, saved `RAMDISK.IMG` is loaded into M: automatically;
+   `MLOAD` loads it by hand.
+
+A mounted `RAMDISK.IMG` is not used as a CP/M drive.
+
+## Utilities on A:
+
+| Command | What it does |
+|---|---|
+| `SETFMT` | choose the format of an image slot (above) |
+| `FORMAT71` | format a C128 CP/M double-sided disk in the 1571 (device 8) |
+| `TEST71` | IEC diagnostic: send DOS commands, show status, read back the drive's command buffer |
+| `IMGWRITE` | write a disk image to a real disk in the 1571 (below) |
+| `MSAVE` / `MLOAD` | save / load the RAM disk M: |
+| `SNTEST` | sound test: bell, scales, chord, fade, noise |
+| `TUNE` | plays *Ode to Joy* |
+| `XMAS` | Christmas demo: snowy scene, sleigh and carols (needs Chars 80-FF = Kaypro graphics) |
+| `SNBASIC.BAS` | sound from MBASIC (`OUT 224,...`); MBASIC is not included |
+| `ZCCP.COM` | ZCCP command processor, opt-in: `REN DRICCP.COM=CCP.COM` then `REN CCP.COM=ZCCP.COM` |
+
+Plus the usual CP/M 3 utilities (PIP, DIR, SHOW, SET, DEVICE, ...).
+
+### IMGWRITE: images to real disks
+
+```
+IMGWRITE B:              image mounted in OSD slot B: (.TD0, .IMD or raw .IMG)
+IMGWRITE NAME.TD0        image stored as a CP/M file
+```
+
+It formats each track exactly as the image records it (sector IDs, size, side) and
+writes the sectors with burst commands, into the 1571 on device 8. Accepted: Teledisk
+`.TD0` (including LZHUF-compressed "advanced" images), ImageDisk `.IMD`, and raw
+Kaypro II/4 `.IMG` files. The 1571 writes MFM at 250 kbit/s, 40 tracks. A disk written
+this way works in a real Kaypro and on E: here.
+
+## Terminal
+
+### ADM-31 (default, as C128 CP/M)
+
+| Sequence | Action |
+|---|---|
+| `ESC = r c` | cursor to row r, column c (each + 32) |
+| `^Z`, `ESC *`, `ESC :` | clear screen |
+| `^^` | home |
+| `ESC T` / `ESC t` | clear to end of line |
+| `ESC Y` / `ESC y` | clear to end of screen |
+| `ESC E` / `ESC R` | insert / delete line |
+| `ESC Q` / `ESC W` | insert / delete character |
+| `ESC )` / `ESC (` | dim on / off |
+| `ESC G n` | attributes: 0 normal, 2 blink, 4 reverse, 8 underline |
+| `^H` `^L` `^K` `^J` `^M` | left, right, up, line feed, return |
+| `^G` | bell |
+
+### Kaypro '84 (OSD Terminal = Kaypro)
+
+Adds to the above:
+
+| Sequence | Action |
+|---|---|
+| `^X` / `^W` | clear to end of line / screen |
+| `ESC B n` / `ESC C n` | turn on / off: 0 inverse, 1 dim, 2 blink, 3 underline, 4 cursor, 6 save / restore cursor |
+| `ESC * r c` | set pixel (r 0–99, c 0–159, each + 32) |
+| `ESC space r c` | clear pixel |
+| `ESC L r1 c1 r2 c2` | draw a line |
+| `ESC D r1 c1 r2 c2` | erase a line |
+
+With **Chars 80-FF = Kaypro graphics**, characters 80h–FFh are the Kaypro '84 2×4 block
+graphics (160×100 pixels on the 80×25 screen). With Latin-1 they are ordinary characters.
+
+## Keyboard and joystick
+
+The PS/2 keyboard and the C64 keyboard both work. The PS/2 cursor keys send the
+WordStar keys `^E ^X ^S ^D`. The joystick (either port) sends the keys chosen in the OSD, which
+covers most Kaypro games: Ladder, for example, uses *Numbers 8 2 4 6* with fire =
+Space.
+
+## Sound
+
+Port `E0h` is an SN76489 (3.579545 MHz clock, as in the BBC Micro or Sega Master
+System): write the chip's own command bytes. Any write to port `E1h` sounds the bell.
+`util/snd.inc` and `util/notes.inc` have helpers and a note table for assembler
+programs; `SNBASIC.BAS` shows the same from BASIC.
+
+## Debugging over USB
+
+With the Chameleon's USB cable connected, `chacocmd --addr 0x40000000 --len 0x40 --dumpmem`
+returns live Z80 address samples (bytes 0/1 address, 2 bank, 3 bus status, 4/5 last OUT
+port and data; the pattern repeats every 16 bytes). `tools/addr2sym.py` maps them to
+BIOS symbols. Flash only after `chacocmd --start 0`, with the SD card out.

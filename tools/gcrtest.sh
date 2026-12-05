@@ -1,8 +1,8 @@
 #!/bin/bash
 # Run the BIOS's own xlat + gcrlin (phase A .d64/.d71 addressing) under RunCPM for
 # every 256-byte sector 0..1359 and compare with the Python model (c128ext.py).
+. "$(dirname "$0")/env.sh"
 set -e
-C=/root/chameleon/cpm
 T=/tmp/gcrt
 rm -rf $T; mkdir -p $T/A/0
 python3 - $C/disk/bios3_gen.asm > $T/harness.asm <<'PY'
@@ -67,7 +67,7 @@ s2add:\tdefb\t35''')
 print('\n'.join(code))
 PY
 z80asm -o $T/A/0/GCRT.COM $T/harness.asm
-cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $T/
+cp $RUNCPM/RunCPM/RunCPM $RUNCPM/CCP/CCP-DR.* $T/
 ( cd $T && { printf 'GCRT\r'; sleep 3; } | timeout 20 ./RunCPM > run.out 2>&1 || true )
 tr -d '\r' < $T/run.out | grep -a -E '^[0-9A-F]{4}$' > $T/z80.txt
 python3 - $T/z80.txt <<'PY'

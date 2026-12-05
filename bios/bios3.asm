@@ -2,11 +2,14 @@
 ;
 ; Built twice (ORG 0 and ORG 100h, SCB base 0FE00h and 0FF00h) by tools/mkspr.py
 ; into BNKBIOS3.SPR; GENCPM relocates it and points the SCB references at the real SCB.
-; The whole BIOS is common code (csize = psize), so it may switch banks freely.
+; Split at bnkbase (mkspr --split): console, jump table and drive dispatch are
+; common; the IEC / 1571 / 1581 / MFM and image drivers run from bank 0.
 ;
-; Disk format (all four drives): 8 MB images of 512-byte blocks.
+; Disk format of native images (drive A: and other 8 MB images):
 ;   32 blocks per "track", 2 reserved tracks (CPM3.SYS lives in blocks 0..63),
-;   4 KB allocation blocks, 1024 directory entries.
+;   4 KB allocation blocks, 1024 directory entries.  Smaller images in B: - D:
+;   are recognised by size (Kaypro, C128 .d64/.d71/.d81, Apple, IBM 3740) or
+;   set with SETFMT; E: / F: are real 1571 / 1581 drives on IEC 8 / 9.
 
 SCB:	equ	SCBBASE			; 0FE00h (build A) / 0FF00h (build B)
 MXTPA:	equ	SCB+62h			; top of TPA / BDOS entry (word)
@@ -1106,7 +1109,7 @@ savprev: ld	hl,kcur
 ;  ESC T / t  clear to end of line   ESC Y / y  clear to end of screen
 ;  ESC E insert line   ESC R delete line   ESC Q insert char   ESC W delete char
 ;  ESC ) dim on   ESC ( dim off   ESC G n  attributes (0 normal, 2 blink, 4 reverse, 8 underline)
-;  ^H left  ^L right  ^K up  ^J line feed  ^M return  ^G bell (ignored)
+;  ^H left  ^L right  ^K up  ^J line feed  ^M return  ^G bell (port E1h)
 conout:	push	af
 	push	bc
 	push	de
@@ -1260,7 +1263,7 @@ t_g3:	ld	a,(attr)
 ;                     4 cursor, 6 save / restore cursor
 ;  ESC * r c / ESC space r c  set / clear pixel (r 0..99, c 0..159, +32),
 ;                     drawn with the 80h-FFh block characters (core option)
-;  ESC L / ESC D r1 c1 r2 c2  lines: accepted, not drawn yet
+;  ESC L / ESC D r1 c1 r2 c2  draw / erase a line (Bresenham, bline)
 k_esc:	ld	a,c
 	cp	'B'
 	ld	b,5
