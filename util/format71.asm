@@ -122,11 +122,11 @@ st2:	ld	de,s_stat
 	call	fwrite1
 	or	a
 	jp	nz,iofail
-	; BAM side 1 (track 53 sector 0 = track 18 + side bit): 35 x 3 bitmap bytes.
-	; This also checks that the drive honours the burst side bit: reading the
-	; side 0 BAM again here would mean side 1 is not reachable this way.
-	ld	a,10h
-	ld	(fside),a
+	; BAM side 1 (track 53 sector 0): 35 x 3 bitmap bytes. The 1571 ignores
+	; the burst side bit for GCR, so side 1 is tracks 36..70. Reading the
+	; side 0 BAM back here would mean side 1 is not reachable this way.
+	ld	a,53
+	ld	(ftrk),a
 	call	fread1
 	or	a
 	jp	nz,iofail
@@ -758,7 +758,7 @@ s_done:	defb	0Dh,0Ah,"Done. Press ^C at the prompt so CP/M logs the new disk in 
 s_bad:	defb	"Format failed (see the drive status above).",0Dh,0Ah,"$"
 s_tmo:	defb	0Dh,0Ah,"No answer from the drive after the format.",0Dh,0Ah,"$"
 s_io:	defb	0Dh,0Ah,"Burst transfer error, status $"
-s_side:	defb	0Dh,0Ah,"The drive ignored the burst side bit (side 1 read back as side 0).",0Dh,0Ah
+s_side:	defb	0Dh,0Ah,"Track 53 read back as the side 0 BAM (side 1 not reachable).",0Dh,0Ah
 	defb	"The disk is formatted but not set up for CP/M - please report this.",0Dh,0Ah,"$"
 s_nodrv: defb	0Dh,0Ah,"No 1571 answering as device 8.",0Dh,0Ah,"$"
 s_crlf:	defb	0Dh,0Ah,"$"

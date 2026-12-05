@@ -489,13 +489,15 @@ xl7:	sub	e
 	jr	nc,xl7
 	add	a,e
 	ld	(fsec),a
-	ld	a,(fside)		; side 1: optional track bias (0 = C128 style:
-	or	a			; tracks 1..35 plus the side bit)
-	ret	z
+	ld	a,(fside)		; side 1 of a GCR disk: tracks 36..70. The 1571
+	or	a			; ignores the burst side bit for GCR (verified
+	ret	z			; on hardware: track 18 + side bit = side 0 BAM)
 	ld	a,(s2add)
 	ld	hl,ftrk
 	add	a,(hl)
 	ld	(hl),a
+	xor	a
+	ld	(fside),a
 	ret
 
 ; SELDSK E:/F: (A = 4/5) - on login (E bit 0 = 0) find out what is in the drive
@@ -1939,7 +1941,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.3 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.4 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -2030,7 +2032,7 @@ fdev:	defb	8			; IEC device number
 ftype:	defb	0
 fnr:	defw	0
 fdma:	defw	0
-s2add:	defb	0			; side 1 track bias (0: tracks 1..35 + side bit)
+s2add:	defb	35			; GCR side 1 = tracks 36..70
 savsp:	defw	0
 f71buf:	defs	1024,0
 	defs	64,0			; disk I/O stack
