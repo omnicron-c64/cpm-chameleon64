@@ -79,7 +79,7 @@ The BIOS talks C128 fast serial and burst mode, and detects the disk on each log
 
 ### RAM disk M:
 
-M: lives in SDRAM banks 17–255 and survives a reset (not power-off). To keep it:
+M: lives in SDRAM banks 17–254 (bank 255 holds the graphics planes) and survives a reset (not power-off). To keep it:
 
 1. Put a `RAMDISK.IMG` (12 MB, made by `tools/mksys.sh`) on the SD card and mount it in a
    slot, for example Drive D:.

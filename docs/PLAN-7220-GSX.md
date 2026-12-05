@@ -85,4 +85,5 @@ driver so GSX programs draw in colour. Target: core v0.6.
 |---|---|
 | 0 | done: `docs/GDC7220.md`; GSX-80 source and GSXTEST in `/root/gsx` on the build host |
 | 1 | done: `rtl/sdram_ctl.v`, `rtl/gfx_fetch.v`, `tb/tb_sdram.v`; on hardware (v0.6p1, slot 9) boot, M: with PIP [V], 1571, sound and XMAS pass; fetch checksum matches a USB-written pattern |
-| 2–5 | not started |
+| 2 | done: `rtl/gfx_video.v` (fetch, line buffers, palette), layer mixing, ports $D2–$DB, BIOS v1.4 (M: to bank 254), `GFXTEST.COM`; verified on hardware (v0.6p2, slot 9) |
+| 3–5 | not started |

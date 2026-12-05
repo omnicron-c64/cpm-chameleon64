@@ -23,7 +23,8 @@ debug bridge, the C64 keyboard and PS/2 input, the joystick ports and the IEC so
   (always bank 0).
   - Banks 0–3: CP/M 3 (bank 0 holds the banked BDOS, the banked BIOS segment and the
     directory/data buffers; bank 1 is the TPA). Bank 4: the CCP copy for warm boot.
-  - Bank 16: RAM-disk signature; banks 17–255: RAM disk M:.
+  - Bank 16: RAM-disk signature; banks 17–254: RAM disk M:.
+  - Bank 255: graphics planes (640×400×4, plane words interleaved; see docs/GDC7220.md).
 - **Boot ROM**: 8 KB of block RAM overlaid at `$0000–$1FFF` after reset (reads from ROM,
   writes to the RAM below). Port `$A0` bit 0 = 1 removes it.
 
@@ -85,6 +86,14 @@ standard serial protocol and uses a hardware shift register for **C128 fast seri
 | `$C5` | W | send a byte by fast serial (SRQ clock, DATA bits) |
 | `$C5` | R | received fast-serial byte |
 | `$C6` | W | fast-serial half-bit time in µs |
+| `$D2` | R/W | graphics: drawing colour (bits 3–0) |
+| `$D3` | R/W | graphics: plane write enable (bits 3–0) |
+| `$D4` | R/W | graphics: palette index (resets the byte phase) |
+| `$D5` | R/W | graphics: palette data, `0000RRRR` then `GGGGBBBB`; the index then advances |
+| `$D6` | R/W | graphics: layer control, bit 0 graphics on, 1 text on, 2 text background transparent, 3 graphics over text (reset 06h) |
+| `$D7` | R/W | graphics: read plane (bits 1–0) |
+| `$D8` / `$D9` | W | temporary graphics word pointer (word in bank 255), auto-increment. `$D8` read: bit 0 busy |
+| `$DA` / `$DB` | W | temporary graphics word: low byte, then high byte (stores the word) |
 | `$E0` | W | SN76489 command byte |
 | `$E1` | W | bell (any value) |
 | `$F0` | W | bit 0: LED |
