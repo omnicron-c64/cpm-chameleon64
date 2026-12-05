@@ -53,8 +53,9 @@ module cpm_mist_top (
 	input         IEC_SRQ_I
 );
 
-assign AUDIO_L = 1'b0;
-assign AUDIO_R = 1'b0;
+wire snd_out;
+assign AUDIO_L = snd_out;
+assign AUDIO_R = snd_out;
 assign UART_TX = 1'b1;
 assign SDRAM_CKE = 1'b1;
 
@@ -76,7 +77,7 @@ localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"O6,Chars 80-FF,Kaypro graphics,Latin-1;",
 	"O7,Terminal,ADM-31 (C128),Kaypro;",
 	"T0,Reset;",
-	"V,v0.4"
+	"V,v0.5"
 };
 
 wire [63:0] status;
@@ -600,5 +601,13 @@ always @(posedge clk_sys) begin
 	if (img_mounted[2]) begin mounted[2] <= (img_size != 0); dsize2 <= img_size[32:9]; end
 	if (img_mounted[3]) begin mounted[3] <= (img_size != 0); dsize3 <= img_size[32:9]; end
 end
+
+// SN76489 sound generator (port E0h) and terminal bell (port E1h)
+sound sound (
+	.clk(clk_sys), .reset(reset),
+	.sn_we(io_wr_start && A[7:0] == 8'hE0),
+	.bell_we(io_wr_start && A[7:0] == 8'hE1),
+	.din(cpu_do), .audio(snd_out)
+);
 
 endmodule

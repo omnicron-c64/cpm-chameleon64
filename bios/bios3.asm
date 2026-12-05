@@ -31,6 +31,8 @@ KFLAG:	equ	92h
 KROW0:	equ	98h
 JOYP:	equ	93h			; joysticks (core v0.2+)
 OPTP:	equ	94h			; OSD options (core v0.2+)
+SNP:	equ	0E0h			; SN76489 (core v0.5+)
+BELLP:	equ	0E1h			; bell (core v0.5+)
 BANKP:	equ	0A1h
 TICK:	equ	0A2h
 DSEL:	equ	0B0h
@@ -93,8 +95,8 @@ boot:	di
 	ld	(curbnk),a
 	out	(BANKP),a
 	call	busfree
-	call	raminit			; M: RAM disk (before anything uses bank 1+)
 	call	coninit
+	call	raminit			; M: RAM disk (before anything uses bank 1+)
 	ld	hl,signon
 	call	puts
 	call	setjmp
@@ -482,9 +484,32 @@ ri2:	ld	a,RDB0+1		; clear the directory (16 KB of track 1)
 	ld	de,0
 	ld	bc,12
 	ldir
+	xor	a			; fresh M: (power on): restore it from a
+	out	(BANKP),a		; RAM-disk image if a slot holds one
+	ld	a,3
+	ld	hl,bramfn
+	call	bnkcall
+	cp	0FFh
+	jr	z,ri9
+	ld	e,a
+	push	de
+	ld	hl,s_mload
+	call	puts
+	pop	de
+	ld	a,2
+	ld	hl,bramfn
+	call	bnkcall
+	or	a
+	ld	hl,s_mlok
+	jr	z,ri8
+	ld	hl,s_mlerr
+ri8:	call	puts
 ri9:	xor	a
 	out	(BANKP),a
 	ret
+s_mload: defb	"Loading M: from the RAM-disk image... ",0
+s_mlok:	defb	"done",0Dh,0Ah,0
+s_mlerr: defb	"failed",0Dh,0Ah,0
 ramsig:	defb	"CHAMRAMDSK01"
 
 ; DPH: XLT, 9 scratch bytes, MF, DPB, CSV, ALV, DIRBCB, DTABCB, HASH, HBANK
@@ -656,7 +681,14 @@ devtab:	defb	"CRT   ",3,0
 
 devini:	ret
 nothing: ret
-userf:	ret
+; USERF (jump vector entry 30): C = function, E = slot (0..3 = A:..D:)
+;   1 save M: to the RAM-disk image in slot E    -> A = 0 ok / error, HL = 4 KB blocks
+;   2 load M: from the RAM-disk image in slot E  -> A = 0 ok / error, HL = blocks
+;   3 find a slot holding a RAM-disk image        -> A = slot or 0FFh
+; errors: 1 no M: (core), 2 no image / not a RAM-disk image, 3 nothing saved, 4 disk error
+userf:	ld	a,c
+	ld	hl,bramfn
+	jp	bnkcall
 time:	ret
 
 list:	ret
@@ -1110,7 +1142,11 @@ term:	ld	c,a
 	jp	z,t_cls
 	cp	1Eh
 	jp	z,t_home
-	ld	b,a			; Kaypro: ^X clear to end of line,
+	cp	07h			; bell (core v0.5: port E1h)
+	jr	nz,t_nb
+	out	(BELLP),a
+	ret
+t_nb:	ld	b,a			; Kaypro: ^X clear to end of line,
 	in	a,(OPTP)		; ^W clear to end of screen
 	bit	7,a
 	ret	z
@@ -1794,7 +1830,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v1.0 (banked; ZPM3; M: RAM disk; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.1 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -3018,7 +3054,20 @@ bimglog: out	(DSEL),a
 	or	a			; rather than write over a foreign image
 	sbc	hl,de
 	jp	c,il_bad
-il_nat:	ld	de,dpb
+il_nat:	ld	hl,0			; a saved RAM disk is not a drive
+	call	blkrd
+	jr	c,il_n2
+	ld	hl,blkbuf
+	ld	de,rimgsig
+	ld	b,12
+il_n1:	ld	a,(de)
+	cp	(hl)
+	jr	nz,il_n2
+	inc	hl
+	inc	de
+	djnz	il_n1
+	jp	il_bad
+il_n2:	ld	de,dpb
 	ld	a,IMGNAT
 	jr	il_set
 il_kay:	ld	a,IMGKAY
@@ -3373,7 +3422,341 @@ bd1:	in	a,(DCMD)
 	rrca				; CY = error
 	ret
 
+; ------------------------------------------------------------ RAM disk image
+; RAMDISK.IMG on an SD slot: block 0 = header ("CHAMRAMIMG01", then a byte
+; 1 = holds a saved M:, then the number of 4 KB blocks saved); CP/M block b
+; of M: at image blocks 1 + b * 8 .. + 7.  Only the directory (blocks 0-3)
+; and the blocks the directory uses are written / read.
+RIMGB:	equ	1 + 2868 * 8		; image size needed, in 512-byte blocks
+
+; A = function (1 save, 2 load, 3 find), E = slot
+bramfn:	cp	3
+	jp	z,rfind
+	ld	(rfn),a
+	ld	a,(ramok)
+	or	a
+	ld	a,1
+	ret	z
+	ld	a,e
+	cp	4
+	ld	a,2
+	ret	nc
+	ld	a,e
+	ld	(rslot),a
+	call	rchk			; is it a RAM-disk image?
+	ld	a,2
+	ret	c
+	ld	hl,0
+	ld	(rcount),hl
+	ld	a,(rfn)
+	cp	2
+	jp	z,rload
+	; ---- save: bitmap from M:'s directory, then the blocks
+	call	rclrmap
+	ld	hl,0			; directory: 32 pieces of 512 bytes
+rs1:	push	hl
+	call	rgetpiece		; M: piece HL -> blkbuf
+	call	rmarkdir		; mark the blocks its entries use
+	pop	hl
+	inc	hl
+	ld	a,l
+	cp	32
+	jr	nz,rs1
+	ld	hl,0			; write every marked block
+	ld	(rblk),hl
+rs2:	ld	hl,(rblk)
+	call	rtestmap
+	jr	z,rs4
+	ld	b,8			; 8 pieces of 512 bytes
+	ld	hl,(rblk)
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl			; piece number = block * 8
+rs3:	push	bc
+	push	hl
+	call	rgetpiece
+	pop	hl
+	push	hl
+	inc	hl			; image block = 1 + piece
+	ld	a,(rslot)
+	out	(DSEL),a
+	call	blkwr
+	pop	hl
+	pop	bc
+	ld	a,4
+	ret	c
+	inc	hl
+	djnz	rs3
+	ld	hl,(rcount)
+	inc	hl
+	ld	(rcount),hl
+rs4:	ld	hl,(rblk)
+	inc	hl
+	ld	(rblk),hl
+	ld	de,2868
+	or	a
+	sbc	hl,de
+	jr	c,rs2
+	call	rhdr			; header: saved, count
+	ld	a,1
+	ld	(blkbuf+12),a
+	ld	hl,(rcount)
+	ld	(blkbuf+13),hl
+	ld	a,(rslot)
+	out	(DSEL),a
+	ld	hl,0
+	call	blkwr
+	ld	a,4
+	ret	c
+	xor	a
+	ld	hl,(rcount)
+	ret
+
+	; ---- load: directory first (it gives the bitmap), then the blocks
+rload:	ld	a,(blkbuf+12)		; header (rchk left it in blkbuf)
+	cp	1
+	ld	a,3
+	ret	nz
+	call	rclrmap
+	ld	hl,0
+rl1:	push	hl
+	inc	hl			; image block 1 + piece
+	ld	a,(rslot)
+	out	(DSEL),a
+	call	blkrd
+	pop	hl
+	ld	a,4
+	ret	c
+	push	hl
+	call	rmarkdir
+	pop	hl
+	push	hl
+	call	rputpiece		; blkbuf -> M: piece HL
+	pop	hl
+	inc	hl
+	ld	a,l
+	cp	32
+	jr	nz,rl1
+	ld	hl,4			; data blocks (0-3 are the directory)
+	ld	(rblk),hl
+rl2:	ld	hl,(rblk)
+	call	rtestmap
+	jr	z,rl4
+	ld	b,8
+	ld	hl,(rblk)
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+rl3:	push	bc
+	push	hl
+	inc	hl
+	ld	a,(rslot)
+	out	(DSEL),a
+	call	blkrd
+	pop	hl
+	push	hl
+	call	nc,rputpiece
+	pop	hl
+	pop	bc
+	ld	a,4
+	ret	c
+	inc	hl
+	djnz	rl3
+	ld	hl,(rcount)
+	inc	hl
+	ld	(rcount),hl
+rl4:	ld	hl,(rblk)
+	inc	hl
+	ld	(rblk),hl
+	ld	de,2868
+	or	a
+	sbc	hl,de
+	jr	c,rl2
+	xor	a
+	ld	hl,(rcount)
+	ret
+
+; find a slot (1..3) whose image is a RAM-disk image -> A = slot / 0FFh
+rfind:	ld	a,1
+rf1:	ld	(rslot),a
+	call	rchk
+	ld	a,(rslot)
+	ret	nc
+	inc	a
+	cp	4
+	jr	nz,rf1
+	ld	a,0FFh
+	ret
+
+; CY unless slot (rslot) is mounted, big enough and has the header
+; signature (the header is left in blkbuf)
+rchk:	ld	a,(rslot)
+	ld	b,a			; mounted?
+	in	a,(DCMD)
+	rrca
+	rrca
+	rrca
+	rrca
+	inc	b
+rc1:	dec	b
+	jr	z,rc2
+	rrca
+	jr	rc1
+rc2:	bit	0,a
+	scf
+	ret	z
+	ld	a,(rslot)
+	out	(DSEL),a
+	in	a,(DSIZE+2)
+	or	a
+	jr	nz,rc3
+	in	a,(DSIZE+1)
+	ld	h,a
+	in	a,(DSIZE)
+	ld	l,a
+	ld	de,RIMGB
+	or	a
+	sbc	hl,de
+	ret	c			; too small
+rc3:	ld	hl,0
+	call	blkrd
+	ret	c
+	ld	hl,blkbuf
+	ld	de,rimgsig
+	ld	b,12
+rc4:	ld	a,(de)
+	cp	(hl)
+	scf
+	ret	nz
+	inc	hl
+	inc	de
+	djnz	rc4
+	or	a
+	ret
+; blkbuf = header with the signature (rest kept from the read)
+rhdr:	ld	hl,rimgsig
+	ld	de,blkbuf
+	ld	bc,12
+	ldir
+	ret
+
+; 512-byte piece HL of M: (piece p = CP/M track 1 + p / 96, offset
+; (p mod 96) * 512) to / from blkbuf
+rpiece:	ld	b,RDB0+1		; B = bank, HL = address
+rp1:	ld	de,96
+	or	a
+	sbc	hl,de
+	jr	c,rp2
+	inc	b
+	jr	rp1
+rp2:	add	hl,de			; HL = piece in the bank (0..95)
+	ld	h,l			; * 512
+	ld	l,0
+	sla	h
+	ret
+rgetpiece: call	rpiece
+	ld	a,b
+	ld	(xsb),a
+	xor	a
+	ld	(xdb),a
+	ld	de,blkbuf
+	ld	bc,512
+	jp	bxcopy
+rputpiece: call	rpiece
+	ld	a,b
+	ld	(xdb),a
+	xor	a
+	ld	(xsb),a
+	ex	de,hl
+	ld	hl,blkbuf
+	ld	bc,512
+	jp	bxcopy
+
+; mark the blocks used by the 16 directory entries in blkbuf
+rmarkdir: ld	ix,blkbuf
+	ld	b,16
+rmd1:	push	bc
+	ld	a,(ix+0)
+	cp	16			; user 0-15: a file entry
+	jr	nc,rmd3
+	push	ix
+	pop	hl
+	ld	de,16
+	add	hl,de			; 8 block numbers (16 bit)
+	ld	b,8
+rmd2:	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	inc	hl
+	push	hl
+	push	bc
+	ex	de,hl
+	ld	a,h
+	or	l
+	call	nz,rsetmap
+	pop	bc
+	pop	hl
+	djnz	rmd2
+rmd3:	ld	de,32
+	add	ix,de
+	pop	bc
+	djnz	rmd1
+	ret
+; bitmap of 2868 blocks (the 4 directory blocks always set)
+rclrmap: ld	hl,rmap
+	ld	de,rmap+1
+	ld	bc,359
+	ld	(hl),0
+	ldir
+	ld	a,0Fh
+	ld	(rmap),a
+	ret
+; HL = block: A = bit mask, HL = byte address (or Z, CY: out of range)
+rbit:	ld	de,2868
+	push	hl
+	or	a
+	sbc	hl,de
+	pop	hl
+	jr	c,rbi1
+	xor	a			; out of range: no bit
+	ret
+rbi1:	ld	a,l
+	and	7
+	ld	b,a
+	srl	h
+	rr	l
+	srl	h
+	rr	l
+	srl	h
+	rr	l
+	ld	de,rmap
+	add	hl,de
+	ld	a,1
+	inc	b
+rbi2:	dec	b
+	ret	z			; (A <> 0 here)
+	add	a,a
+	jr	rbi2
+rsetmap: call	rbit
+	or	a
+	ret	z
+	or	(hl)
+	ld	(hl),a
+	ret
+; NZ if block HL is marked
+rtestmap: call	rbit
+	or	a
+	ret	z
+	and	(hl)
+	ret
+
 ; ---- banked strings and variables
+rimgsig: defb	"CHAMRAMIMG01"
+rfn:	defb	0
+rslot:	defb	0
+rblk:	defw	0
+rcount:	defw	0
+rmap:	defs	360,0
 s_nomfm: defb	0Dh,0Ah,"BIOS: unknown MFM disk format",0Dh,0Ah,0
 s_mfmq:	defb	0Dh,0Ah,"MFM disk - format?",0
 s_mfmq2: defb	"  (RETURN = 1) ",0

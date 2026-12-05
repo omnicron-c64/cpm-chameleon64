@@ -96,6 +96,19 @@ if [ -d /root/zpm3/zccp0293 ]; then
   for f in zinstal.zpm loadseg.com rsxdir.com diskinfo.com zccp.txt; do cpmcp -f chameleon8m $IMG /root/zpm3/zccp0293/$f 0:$(echo $f | tr a-z A-Z); done
   for f in autotog.com clrhist.com setz3.com zpm3.txt; do cpmcp -f chameleon8m $IMG $ZPM/$f 0:$(echo $f | tr a-z A-Z); done
 fi
+# BASIC examples (util/*.bas)
+for b in $C/util/*.bas; do
+  [ -f "$b" ] || continue
+  cpmcp -f chameleon8m $IMG $b 0:$(basename $b | tr a-z A-Z)
+done
+# blank RAM-disk image for MSAVE / MLOAD (12 MB, header signature, nothing saved)
+if [ ! -f $OUT/RAMDISK.IMG ]; then
+  python3 -c "
+f = open('$OUT/RAMDISK.IMG', 'wb')
+f.write(b'CHAMRAMIMG01'.ljust(512, b'\\0'))
+f.truncate(12 * 1024 * 1024)
+"
+fi
 # disk images to write with IMGWRITE (kept outside the repo: /root/kaypro)
 for f in /root/kaypro/*.td0; do
   [ -f "$f" ] || continue
