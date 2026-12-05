@@ -89,13 +89,17 @@ while data is flowing). Expected throughput is a few KB/s each way, enough for
 | S6 | Tkinter GUI with debug panel; Linux check (udev rule for the HID device) | runs on Windows and on the Debian build box |
 | S7 | Docs (USER_GUIDE serial section, `docs/SERIAL.md` port spec), then v0.6 release (phase 5) | |
 
+## Status
+
+| Phase | State |
+|---|---|
+| S1 | done: `pc/chammodem/chamusb.py` (status, version, memory read/write, `--dump`, `--speed`). On Windows with firmware 10h: 34-byte HID reports without a report ID; read reply is `80h 20h` + 32 bytes; writes are `92h` address, `93h` with the count in the control byte, `9Fh`. Dumps match `chacocmd --dumpmem`. 500 packets/s (2.0 ms round trip), so 16 KB/s of reads; a serial poll (indexes, data, index write) gives several KB/s each way |
+
 ## Risks
 
-- **USB rate and latency.** The Chameleon's USB micro is a full-speed HID device; if
-  polling gives too little throughput, batch more data per packet or poll faster only
-  while data flows. Measured in S1 before the core work.
-- **Packet layout over HID.** The PDF gives a 34-byte packet; how it sits in a HID
-  report (report ID, padding to 64 bytes) is found out in S1 by sending a status request.
+- **USB rate and latency.** Measured in S1: 2 ms per packet, enough for 38400 baud.
+  A write costs at least 3 packets (92h, 93h, 9Fh), so PC→CP/M data and its index are
+  written in one sequence where the ring allows.
 - **Linux access:** needs a udev rule for 18D8:201D (documented, installer script).
 - **Kaypro SIO details:** programs may poke registers this subset lacks; QTERM, IMP and
   Kermit are tested in S5, and missing registers are added then.
