@@ -24,6 +24,10 @@ GPIDX:	equ	0D4h			; palette index
 GPDAT:	equ	0D5h			; palette data
 GLCTL:	equ	0D6h			; layer control
 GRPL:	equ	0D7h			; read plane (FIFO)
+MSTAT:	equ	0DCh			; R mouse: bit 7 seen, bits 2-0 buttons; latches DDh-DFh
+MDX:	equ	0DDh			; R x movement bits 7-0
+MDY:	equ	0DEh			; R y movement bits 7-0 (up)
+MHI:	equ	0DFh			; R y bits 11-8, x bits 11-8
 
 BDOS:	equ	5
 XMAX:	equ	639
@@ -2943,7 +2947,9 @@ escg:	push	de
 	call	conout
 	pop	de
 	jp	conout
-esc16:	ld	de,0			; no tablet
+esc16:	call	mhave			; 1 = a mouse is connected
+	ld	e,a
+	ld	d,0
 	xor	a
 	call	outi
 	jp	ret01
@@ -3027,7 +3033,8 @@ pollkey: ld	e,0FFh
 	ld	c,6
 	jp	BDOS
 
-; 28: locator: cursor keys ^E ^X ^S ^D move the crosshair, any other key ends
+; 28: locator: the mouse or the cursor keys ^E ^X ^S ^D move the crosshair; a mouse
+; button (terminator 20h left, 21h right, 22h middle) or any other key ends
 locat:	ld	a,1
 	call	getctl
 	ld	a,h
@@ -3040,18 +3047,49 @@ locat:	ld	a,1
 lc0:	ld	a,(imodes)
 	cp	2
 	jr	z,lcs
+	call	mpoll			; request: forget old movement, note held buttons
 lc1:	ld	bc,(locx)
 	ld	de,(locr)
 	call	drawcur
-	call	getkey
-	push	af
-	ld	bc,(locx)
-	ld	de,(locr)
-	call	drawcur
+lc_wait:
+	call	pollkey
+	or	a
+	jr	nz,lc_key
+	call	mpoll
+	ld	(mpress),a
+	or	a
+	jr	nz,lc_btn
+	ld	a,b
+	or	c
+	or	d
+	or	e
+	jr	z,lc_wait
+	push	bc			; moved: erase, move, draw again
+	push	de
+	call	lc_erase
+	pop	de
+	pop	bc
+	call	mmove
+	jr	lc1
+lc_btn:	push	bc			; button: erase, take the last movement, end
+	push	de
+	call	lc_erase
+	pop	de
+	pop	bc
+	call	mmove
+	call	mbcode
+	jr	lc2
+lc_key:	push	af
+	call	lc_erase
 	pop	af
 	call	locmove
 	jr	nc,lc1
-lc2:	ld	e,a			; the key that ended the input
+	jr	lc2
+lc_erase:
+	ld	bc,(locx)
+	ld	de,(locr)
+	jp	drawcur
+lc2:	ld	e,a			; the key or button that ended the input
 	ld	d,0
 	xor	a
 	call	outi
@@ -3059,7 +3097,15 @@ lc2:	ld	e,a			; the key that ended the input
 	ld	b,1
 	ld	de,1
 	jp	setret
-lcs:	call	pollkey			; sample mode
+lcs:	call	mpoll			; sample mode: follow the mouse...
+	ld	(mpress),a
+	call	mmove
+	ld	a,(mpress)
+	or	a
+	jr	z,lcs0
+	call	mbcode			; ... a button ends like a key
+	jr	lc2
+lcs0:	call	pollkey
 	or	a
 	jr	z,lcs1
 	call	locmove
@@ -3107,6 +3153,105 @@ lmx:	add	hl,de
 	ld	(locx),hl
 	or	a
 	ret
+; ----- PS/2 mouse (core v0.6p4+, ports DCh-DFh; docs/GDC7220.md)
+; mpoll: BC = x movement, DE = y movement (up) since the last poll, A = buttons pressed
+; since the last poll (bit 0 left, 1 right, 2 middle). Without a mouse port (older core:
+; DCh reads FFh) or in the SIM build: no movement, no buttons.
+mpoll:
+	if	SIM
+	xor	a
+	ld	b,a
+	ld	c,a
+	ld	d,a
+	ld	e,a
+	ret
+	else
+	in	a,(MSTAT)		; latches the movement for DDh-DFh
+	ld	h,a
+	and	78h			; always 0 on a core with the mouse port
+	jr	nz,mp_none
+	in	a,(MDX)
+	ld	c,a
+	in	a,(MDY)
+	ld	e,a
+	in	a,(MHI)
+	ld	l,a
+	call	mp_ext			; B = x bits 15-8
+	ld	b,a
+	ld	a,l
+	rrca
+	rrca
+	rrca
+	rrca
+	call	mp_ext			; D = y bits 15-8
+	ld	d,a
+	ld	a,(mprev)		; newly pressed buttons
+	cpl
+	and	h
+	and	07h
+	ld	l,a
+	ld	a,h
+	and	07h
+	ld	(mprev),a
+	ld	a,l
+	ret
+mp_none:
+	xor	a
+	ld	b,a
+	ld	c,a
+	ld	d,a
+	ld	e,a
+	ret
+mp_ext:	and	0Fh			; 4 high bits of a 12-bit value, sign extended
+	bit	3,a
+	ret	z
+	or	0F0h
+	ret
+	endif
+
+; mhave: A = 1 if a mouse has sent a packet since power-on, else 0
+mhave:
+	if	SIM
+	xor	a
+	ret
+	else
+	in	a,(MSTAT)
+	ld	b,a
+	and	78h
+	ld	a,0
+	ret	nz
+	ld	a,b
+	rlca
+	and	1
+	ret
+	endif
+
+; mmove: move the locator by BC (x) and DE (y, up), held on the screen
+mmove:	ld	hl,(locx)
+	add	hl,bc
+	push	de
+	ld	de,XMAX
+	call	clamp
+	ld	(locx),hl
+	pop	de
+	ld	hl,(locr)
+	or	a
+	sbc	hl,de
+	ld	de,YMAX
+	call	clamp
+	ld	(locr),hl
+	ret
+
+; mbcode: A = terminator for the lowest button in (mpress): 20h left, 21h right, 22h middle
+mbcode:	ld	a,(mpress)
+	ld	b,20h
+mb_l:	rrca
+	jr	c,mb_d
+	inc	b
+	jr	mb_l
+mb_d:	ld	a,b
+	ret
+
 ; HL = HL limited to 0..DE
 clamp:	bit	7,h
 	jr	z,cl9
@@ -3419,6 +3564,8 @@ rpx:	defw	0
 rpr:	defw	0
 locx:	defw	320
 locr:	defw	200
+mpress:	defb	0			; buttons pressed in the last mpoll
+mprev:	defb	0			; buttons held at the last mpoll
 gcx:	defw	0
 gcr:	defw	0
 gccx:	defw	0

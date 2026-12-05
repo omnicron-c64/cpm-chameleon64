@@ -180,8 +180,9 @@ GSXTEST, ...) run here too, but their loader only looks on the current drive: co
 What the driver offers: lines in 6 styles, 6 marker types, text in 8 sizes (16 to
 128 pixels high) at 0°, 90°, 180° and 270°, filled areas (solid, 6 patterns, 6 hatches),
 bars, arcs, pie slices, circles, cell arrays (also read back), the palette, a crosshair
-locator moved with the cursor keys (8 pixels per key, any other key picks the point),
-and valuator, choice and string input from the keyboard. Open Workstation clears the
+locator moved with the cursor keys (8 pixels per key, any other key picks the point)
+or with a PS/2 mouse in the Chameleon's mouse port (any button picks the point; core
+v0.6p4 and later), and valuator, choice and string input from the keyboard. Open Workstation clears the
 graphics screen and turns it on; Close Workstation turns it off again.
 
 ## Keyboard and joystick

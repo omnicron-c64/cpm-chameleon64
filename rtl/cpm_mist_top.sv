@@ -97,6 +97,9 @@ wire  [7:0] sd_buff_din;
 wire  [3:0] img_mounted;
 wire [63:0] img_size;
 wire [31:0] joystick_0, joystick_1;	// MiST order: 0 right, 1 left, 2 down, 3 up, 4 fire 1, 5 fire 2
+wire  [8:0] mouse_dx, mouse_dy;	// PS/2 mouse packet from the controller: 9-bit signed, y up
+wire  [7:0] mouse_flags;		// YOvfl, XOvfl, dy8, dx8, 1, middle, right, left
+wire        mouse_strobe;
 
 user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 	.conf_str(CONF_STR),
@@ -137,6 +140,10 @@ user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 	.ps2_kbd_data_i(1'b1),
 	.ps2_mouse_clk_i(1'b1),
 	.ps2_mouse_data_i(1'b1),
+	.mouse_x(mouse_dx),
+	.mouse_y(mouse_dy),
+	.mouse_flags(mouse_flags),
+	.mouse_strobe(mouse_strobe),
 	.i2c_din(8'd0),
 	.i2c_ack(1'b0),
 	.i2c_end(1'b0),
@@ -533,6 +540,16 @@ reg  [7:0] tick = 0;
 reg        led = 0;
 assign LED = ~led;
 
+// PS/2 mouse (ports DCh-DFh, rtl/mouse_port.v)
+wire  [7:0] mouse_q;
+mouse_port mouse_port (
+	.clk(clk_sys),
+	.strobe(mouse_strobe), .dx(mouse_dx), .dy(mouse_dy), .btn(mouse_flags[2:0]),
+	.rd_dc(io_rd && !io_rd_d && A[7:0] == 8'hDC),
+	.sel(A[1:0]),
+	.q(mouse_q)
+);
+
 always @(*) begin
 	case (A[7:0])
 		8'h82: io_q = t_dout;
@@ -567,6 +584,7 @@ always @(*) begin
 		8'hD6: io_q = {4'h0, g_lctl};
 		8'hD7: io_q = {6'd0, g_rplane};
 		8'hD8: io_q = {7'd0, gw_req};             // temporary word port: bit 0 busy
+		8'hDC, 8'hDD, 8'hDE, 8'hDF: io_q = mouse_q;	// PS/2 mouse
 		default: io_q = 8'hFF;
 	endcase
 end
