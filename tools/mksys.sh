@@ -19,13 +19,25 @@ s = open(src).read()
 assert ';@MFMTAB@' in s
 open(out, 'w').write(s.replace(';@MFMTAB@', open(tab).read()))
 PY
-python3 $C/tools/mkspr.py $OUT/bios3_gen.asm $OUT/BNKBIOS3.SPR --common
+python3 $C/tools/mkspr.py $OUT/bios3_gen.asm $OUT/BNKBIOS3.SPR --split bnkbase
 
 # GENCPM under RunCPM: every answer is the default (see tools/gencpm_probe.sh for the dialogue)
 rm -rf $R; mkdir -p $R/A/0
 cp /root/cpm3dl/RunCPM/RunCPM/RunCPM /root/cpm3dl/RunCPM/CCP/CCP-DR.* $R/
 cp $DRI/GENCPM.COM $DRI/RESBDOS3.SPR $DRI/BNKBDOS3.SPR $OUT/BNKBIOS3.SPR $R/A/0/
-( cd $R && { printf 'GENCPM\r'; for i in $(seq 1 120); do printf '\r'; done; } | timeout 20 ./RunCPM > gen.out 2>&1 || true )
+# Answers: all defaults, except data buffers outside common memory (bank 0)
+# for every drive: the BIOS moves data through dmabnk, so this is safe and it
+# gives the TPA the space.  A first all-default run counts the prompts before
+# the per-drive buffer questions (that count varies, e.g. with a trimmed memory
+# segment); each drive then asks directory buffers, data buffers, outside common.
+( cd $R && { printf 'GENCPM\r'; for i in $(seq 1 120); do printf '\r'; done; } | timeout 20 ./RunCPM > gen0.out 2>&1 || true )
+pre=$(tr -d '\r' < $R/gen0.out | awk '/Number of directory buffers/ {exit} {n += gsub(/\? /, "")} END {print n}')
+rm -f $R/A/0/CPM3.SYS $R/A/0/GENCPM.DAT
+( cd $R && { printf 'GENCPM\r'; for i in $(seq 1 $pre); do printf '\r'; done
+             for d in 1 2 3 4 5 6; do printf '\r\rY\r'; done
+             for i in $(seq 1 60); do printf '\r'; done; } | timeout 20 ./RunCPM > gen.out 2>&1 || true )
+n=$(tr -d '\r' < $R/gen.out | grep -a -c 'outside of Common (N) ? Y')
+if [ "$n" != 6 ]; then echo "GENCPM dialogue changed: $n of 6 buffer answers taken (pre $pre)"; exit 1; fi
 grep -a -E 'SPR  |GENERATION DONE|ERROR' $R/gen.out | tr -d '\r' | sed 's/^/  /'
 cp $R/A/0/CPM3.SYS $OUT/CPM3.SYS
 ls -l $OUT/CPM3.SYS

@@ -63,16 +63,18 @@ wire clk_sys, pll_locked;
 pll_cpm pll (.inclk0(CLOCK_27), .c0(SDRAM_CLK), .c1(clk_sys), .locked(pll_locked));
 
 // OSD config string (length in characters must match CONF_LEN)
-localparam CONF_LEN = 148;
+localparam CONF_LEN = 294;
 localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"CPM;;",
 	"S0U,IMGDSKCPM,Drive A:;",
-	"S1U,IMGDSKCPM,Drive B:;",
-	"S2U,IMGDSKCPM,Drive C:;",
-	"S3U,IMGDSKCPM,Drive D:;",
+	"S1U,IMGDSKCPMTD0IMDD64D71D81PO ,Drive B:;",
+	"S2U,IMGDSKCPMTD0IMDD64D71D81PO ,Drive C:;",
+	"S3U,IMGDSKCPMTD0IMDD64D71D81PO ,Drive D:;",
 	"O12,Screen colour,White,Green,Amber;",
+	"O34,Joystick keys,Cursor ^E^X^S^D,Numbers 8 2 4 6,I J K L,Off;",
+	"O5,Joystick fire,Space,Return;",
 	"T0,Reset;",
-	"V,v0.1"
+	"V,v0.2"
 };
 
 wire [63:0] status;
@@ -91,6 +93,7 @@ wire        sd_buff_wr;
 wire  [7:0] sd_buff_din;
 wire  [3:0] img_mounted;
 wire [63:0] img_size;
+wire [31:0] joystick_0, joystick_1;	// MiST order: 0 right, 1 left, 2 down, 3 up, 4 fire 1, 5 fire 2
 
 user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 	.conf_str(CONF_STR),
@@ -118,6 +121,8 @@ user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 	.sd_buff_addr(sd_buff_addr),
 	.img_mounted(img_mounted),
 	.img_size(img_size),
+	.joystick_0(joystick_0),
+	.joystick_1(joystick_1),
 	.key_pressed(key_pressed),
 	.key_extended(key_extended),
 	.key_code(key_code),
@@ -454,6 +459,8 @@ always @(*) begin
 		8'h92: io_q = {kf_head[9:8], 6'd0};
 		8'h98, 8'h99, 8'h9A, 8'h9B, 8'h9C, 8'h9D, 8'h9E, 8'h9F:
 		       io_q = C64_KEYS[A[2:0]*8 +: 8];
+		8'h93: io_q = joystick_0[7:0] | joystick_1[7:0];	// both ports merged
+		8'h94: io_q = status[7:0];			// OSD options (bits 4..3 joystick keys, 5 fire)
 		8'hA1: io_q = {4'h0, bank};
 		8'hA2: io_q = tick;
 		8'hB5: io_q = {mounted, 2'b00, derr, dbusy};
