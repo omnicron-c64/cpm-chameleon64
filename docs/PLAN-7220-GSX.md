@@ -84,5 +84,5 @@ driver so GSX programs draw in colour. Target: core v0.6.
 | Phase | State |
 |---|---|
 | 0 | done: `docs/GDC7220.md`; GSX-80 source and GSXTEST in `/root/gsx` on the build host |
-| 1 | in progress: `rtl/sdram_ctl.v`, `rtl/gfx_fetch.v`, `tb/tb_sdram.v` (simulation passes) |
+| 1 | done: `rtl/sdram_ctl.v`, `rtl/gfx_fetch.v`, `tb/tb_sdram.v`; on hardware (v0.6p1, slot 9) boot, M: with PIP [V], 1571, sound and XMAS pass; fetch checksum matches a USB-written pattern |
 | 2–5 | not started |
