@@ -15,6 +15,7 @@ module text80 (
 	input      [10:0] cursor_pos,
 	input       [3:0] vctrl,      // 0 cursor on, 1 block cursor, 2 cursor blink, 3 screen off
 	input       [1:0] color,      // 0 white, 1 green, 2 amber
+	input             kgfx,       // characters 80h-FFh = Kaypro '84 block graphics
 
 	output reg  [5:0] r,
 	output reg  [5:0] g,
@@ -97,7 +98,20 @@ module text80 (
 			if (sub == 3'd7) begin
 				if (fact) begin : load
 					reg [7:0] p;
+					reg       bl, br;
 					p = fb;
+					// Kaypro '84 block graphics: the cell is 2 x 4 blocks, value
+					// = code - 80h; row n (scanlines 4n..4n+3): left = bit 2n+1,
+					// right = bit 2n (bottom left, 128, only through inverse)
+					if (kgfx && ch[7]) begin
+						case (fl[3:2])
+							2'd0: begin bl = ch[1]; br = ch[0]; end
+							2'd1: begin bl = ch[3]; br = ch[2]; end
+							2'd2: begin bl = ch[5]; br = ch[4]; end
+							default: begin bl = 1'b0; br = ch[6]; end
+						endcase
+						p = {{4{bl}}, {4{br}}};
+					end
 					if (at[1] && fl == 4'd15) p = 8'hFF;              // underline
 					if (at[2] && !blink_on)   p = 8'h00;              // blink
 					if (at[0])                p = ~p;                 // reverse

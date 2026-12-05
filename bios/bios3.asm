@@ -1001,6 +1001,15 @@ term:	ld	c,a
 	jp	z,t_cls
 	cp	1Eh
 	jp	z,t_home
+	ld	b,a			; Kaypro: ^X clear to end of line,
+	in	a,(OPTP)		; ^W clear to end of screen
+	bit	7,a
+	ret	z
+	ld	a,b
+	cp	18h
+	jp	z,t_ceol
+	cp	17h
+	jp	z,t_ceos
 	ret
 t_escb:	ld	a,1
 	ld	(escst),a
@@ -1010,7 +1019,10 @@ t_esc:	cp	1
 	jr	nz,t_e2
 	xor	a
 	ld	(escst),a
-	ld	a,c
+	in	a,(OPTP)		; OSD terminal option: Kaypro
+	bit	7,a
+	jp	nz,k_esc
+t_adm:	ld	a,c
 	cp	'='
 	jr	z,t_ecur
 	cp	'*'
@@ -1063,7 +1075,7 @@ t_e2:	cp	2
 	ld	(escst),a
 	ret
 t_e3:	cp	3
-	jr	nz,t_e4
+	jr	nz,t_e3k
 	xor	a
 	ld	(escst),a
 	ld	a,c			; column
@@ -1097,6 +1109,208 @@ t_g3:	ld	a,(attr)
 	or	b
 	ld	(attr),a
 	ret
+
+; ---- Kaypro '84 terminal (OSD Terminal = Kaypro).  Besides the ADM-3A set:
+;  ESC B n / ESC C n  on / off: 0 inverse, 1 dim, 2 blink, 3 underline,
+;                     4 cursor, 6 save / restore cursor
+;  ESC * r c / ESC space r c  set / clear pixel (r 0..99, c 0..159, +32),
+;                     drawn with the 80h-FFh block characters (core option)
+;  ESC L / ESC D r1 c1 r2 c2  lines: accepted, not drawn yet
+k_esc:	ld	a,c
+	cp	'B'
+	ld	b,5
+	jr	z,k_st
+	cp	'C'
+	ld	b,6
+	jr	z,k_st
+	cp	'*'
+	ld	b,7
+	jr	z,k_pix
+	cp	' '
+	ld	b,7
+	jr	z,k_pix
+	cp	'L'
+	jr	z,k_line
+	cp	'D'
+	jr	z,k_line
+	jp	t_adm			; = E R ... as on the ADM-3A
+k_pix:	ld	a,c			; '*' set, ' ' clear
+	ld	(kpset),a
+k_st:	ld	a,b
+	ld	(escst),a
+	ret
+k_line:	ld	a,4			; skip r1 c1 r2 c2
+	ld	(kskip),a
+	ld	a,9
+	ld	(escst),a
+	ret
+t_e3k:	cp	5
+	jp	z,k_on
+	cp	6
+	jp	z,k_off
+	cp	7
+	jp	z,k_prow
+	cp	8
+	jp	z,k_pcol
+	cp	9
+	jp	nz,t_e4
+	ld	hl,kskip		; line coordinates
+	dec	(hl)
+	ret	nz
+	xor	a
+	ld	(escst),a
+	ret
+k_on:	xor	a
+	ld	(escst),a
+	ld	a,c
+	sub	'0'
+	cp	4
+	jr	z,k_curon
+	cp	6
+	jr	z,k_save
+	call	k_abit
+	ret	z
+	ld	hl,attr
+	or	(hl)
+	ld	(hl),a
+	ret
+k_off:	xor	a
+	ld	(escst),a
+	ld	a,c
+	sub	'0'
+	cp	4
+	jr	z,k_curoff
+	cp	6
+	jr	z,k_rest
+	call	k_abit
+	ret	z
+	cpl
+	ld	hl,attr
+	and	(hl)
+	ld	(hl),a
+	ret
+; A = 0..3 -> attribute bit (reverse, dim, blink, underline); Z = none
+k_abit:	ld	hl,k_atab
+	cp	4
+	jr	nc,k_ab0
+	ld	e,a
+	ld	d,0
+	add	hl,de
+	ld	a,(hl)
+	or	a
+	ret
+k_ab0:	xor	a
+	ret
+k_atab:	defb	01h, 08h, 04h, 02h
+k_curon: ld	a,(kvctrl)
+	or	1
+	jr	k_cur
+k_curoff: ld	a,(kvctrl)
+	and	0FEh
+k_cur:	ld	(kvctrl),a
+	out	(VCTRL),a
+	ret
+k_save:	ld	a,(row)
+	ld	(ksrow),a
+	ld	a,(col)
+	ld	(kscol),a
+	ret
+k_rest:	ld	a,(ksrow)
+	ld	(row),a
+	ld	a,(kscol)
+	ld	(col),a
+	jp	t_sync
+k_prow:	ld	a,c
+	sub	20h
+	ld	(kprow),a
+	ld	a,8
+	ld	(escst),a
+	ret
+	; pixel (kprow 0..99, c-32 0..159): cell row/4, col/2; within the cell
+	; row n = r & 3, left pixel = bit 2n+1, right = bit 2n; bit 7 (bottom
+	; left) only exists as the inverse of the 7-bit value
+k_pcol:	xor	a
+	ld	(escst),a
+	ld	a,c
+	sub	20h
+	cp	160
+	ret	nc
+	ld	b,a			; B = column
+	ld	a,(kprow)
+	cp	100
+	ret	nc
+	ld	c,a			; C = row
+	and	3
+	add	a,a
+	bit	0,b
+	jr	nz,kx1
+	inc	a			; left pixel
+kx1:	ld	d,a			; D = bit number
+	ld	a,c
+	rrca
+	rrca
+	and	3Fh			; cell row
+	push	bc
+	push	de
+	call	rowbase			; HL = row * 80
+	pop	de
+	pop	bc
+	ld	a,b
+	srl	a			; cell column
+	ld	e,a
+	push	de
+	ld	d,0
+	add	hl,de
+	ex	de,hl			; DE = cell
+	pop	hl			; H = bit number
+	push	de
+	call	vread			; vtmp = char, vtmp+1 = attribute
+	ld	a,(vtmp)
+	ld	c,0
+	bit	7,a
+	jr	z,kx2			; ordinary character: start blank
+	and	7Fh
+	ld	c,a
+	ld	a,(vtmp+1)
+	bit	0,a
+	jr	z,kx2
+	ld	a,c			; inverse block: value = 255 - code
+	cpl
+	ld	c,a
+kx2:	ld	b,h			; mask for bit H
+	ld	a,1
+	inc	b
+kx3:	dec	b
+	jr	z,kx4
+	add	a,a
+	jr	kx3
+kx4:	ld	b,a
+	ld	a,(kpset)
+	cp	'*'
+	ld	a,c
+	jr	nz,kx5
+	or	b
+	jr	kx6
+kx5:	ld	a,b
+	cpl
+	and	c
+kx6:	ld	c,a			; new 8-bit value
+	ld	a,(vtmp+1)
+	and	0FEh
+	bit	7,c
+	jr	z,kx7
+	or	1			; bottom left on: inverse of 255 - value
+	ld	b,a
+	ld	a,c
+	cpl
+	ld	c,a
+	ld	a,b
+kx7:	ld	(vtmp+1),a
+	ld	a,c
+	or	80h
+	ld	(vtmp),a
+	pop	de
+	jp	vwrite
 
 ; write printable character at the cursor, advance, wrap and scroll
 t_put:	call	curpos			; HL = row*80+col
@@ -1471,7 +1685,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.8 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.9 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -1526,6 +1740,12 @@ attr:	defb	0
 escst:	defb	0
 escrow:	defb	0
 vtmp:	defw	0
+kpset:	defb	0			; Kaypro pixel: '*' set / ' ' clear
+kprow:	defb	0
+kskip:	defb	0
+ksrow:	defb	0
+kscol:	defb	0
+kvctrl:	defb	05h			; shadow of VCTRL (cursor on, blinking)
 kmods:	defb	0
 kshift:	defb	0
 kbuf:	defb	0

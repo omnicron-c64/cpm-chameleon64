@@ -63,7 +63,7 @@ wire clk_sys, pll_locked;
 pll_cpm pll (.inclk0(CLOCK_27), .c0(SDRAM_CLK), .c1(clk_sys), .locked(pll_locked));
 
 // OSD config string (length in characters must match CONF_LEN)
-localparam CONF_LEN = 294;
+localparam CONF_LEN = 366;
 localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"CPM;;",
 	"S0U,IMGDSKCPM,Drive A:;",
@@ -73,8 +73,10 @@ localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"O12,Screen colour,White,Green,Amber;",
 	"O34,Joystick keys,Cursor ^E^X^S^D,Numbers 8 2 4 6,I J K L,Off;",
 	"O5,Joystick fire,Space,Return;",
+	"O6,Chars 80-FF,Kaypro graphics,Latin-1;",
+	"O7,Terminal,ADM-31 (C128),Kaypro;",
 	"T0,Reset;",
-	"V,v0.2"
+	"V,v0.3"
 };
 
 wire [63:0] status;
@@ -316,7 +318,7 @@ wire        txt_hs, txt_vs, txt_hb, txt_vb;
 text80 video (
 	.clk(clk_sys), .pix_ce(pix_ce),
 	.a_addr(t_addr), .a_din(t_din), .a_we(t_we), .a_dout(t_dout),
-	.cursor_pos(cursor), .vctrl(vctrl), .color(status[2:1]),
+	.cursor_pos(cursor), .vctrl(vctrl), .color(status[2:1]), .kgfx(!status[6]),
 	.r(txt_r), .g(txt_g), .b(txt_b), .hs(txt_hs), .vs(txt_vs),
 	.hblank(txt_hb), .vblank(txt_vb),
 	.vblank_pulse(vblank_pulse)
