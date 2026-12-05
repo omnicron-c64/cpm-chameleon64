@@ -6,6 +6,7 @@ set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/sou
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/pll_cpm.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/sdram_ctl.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/gfx_video.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/gdc7220.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/user_io.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rtl/osd.v]
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/T80/T80_Pack.vhd]

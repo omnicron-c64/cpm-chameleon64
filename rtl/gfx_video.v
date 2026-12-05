@@ -18,7 +18,7 @@ module gfx_video (
 	input             pix_ce,
 	input       [9:0] hc,           // from text80 (0..799)
 	input       [8:0] vc,           // from text80 (0..448)
-	input      [23:0] base,         // word address of line 0
+	input      [15:0] base,         // word offset of line 0 in bank 255 (multiple of 8)
 
 	// SDRAM vid client
 	output reg        vid_req = 0,
@@ -116,14 +116,14 @@ module gfx_video (
 			fbuf     <= vnext[0];
 			burst    <= 0;
 			got      <= 0;
-			vid_addr <= base + {vnext, 7'd0} + {vnext, 5'd0};   // + line * 160
+			vid_addr <= {8'hFF, base + {vnext, 7'd0} + {2'b00, vnext, 5'd0}};   // + line * 160, wraps in the bank
 			vid_req  <= 1;
 		end
 
 		if (active) begin
 			if (vid_ack) begin
 				burst    <= burst + 1'd1;
-				vid_addr <= vid_addr + 24'd8;
+				vid_addr <= {8'hFF, vid_addr[15:0] + 16'd8};
 				if (burst == 5'd19) vid_req <= 0;
 			end
 			if (got == 5'd20) begin

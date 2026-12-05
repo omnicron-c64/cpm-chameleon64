@@ -63,7 +63,7 @@ module tb_sdram;
 	wire [15:0] fsum; wire [8:0] flines;
 	gfx_video fetch (
 		.clk(clk), .reset(1'b0), .enable(fetch_en), .pix_ce(pix_ce), .hc(hc), .vc(vc),
-		.base(24'hFF0000),
+		.base(16'h0000),
 		.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
 		.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data),
 		.pal_we(1'b0), .pal_idx(4'd0), .pal_rgb(12'd0), .pal_ridx(4'd0), .pal_rq(),

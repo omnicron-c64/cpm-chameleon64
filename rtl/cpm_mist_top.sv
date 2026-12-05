@@ -77,7 +77,7 @@ localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"O6,Chars 80-FF,Kaypro graphics,Latin-1;",
 	"O7,Terminal,ADM-31 (C128),Kaypro;",
 	"T0,Reset;",
-	"V,v0.5"
+	"V,v0.6"
 };
 
 wire [63:0] status;
@@ -202,7 +202,7 @@ wire [7:0] mbank   = (A[15:14] == 2'b11) ? 8'd0 : bank;
 // ------------------------------------------------------------------ SDRAM
 // One Z80 byte per 16-bit word (low byte). Word address {bank, A}.
 // Shared controller: Z80 / debug bridge (cpu port), graphics fetch (vid port),
-// graphics drawing engine (gdc port, phase 3).
+// graphics drawing engine (gdc port: the µPD7220-compatible GDC, or the word port).
 reg  [23:0] ram_addr = 0;
 reg   [7:0] ram_din = 0;
 reg         ram_we = 0, ram_req = 0;
@@ -223,6 +223,35 @@ wire  [1:0] rd_cli;
 wire  [2:0] rd_idx;
 wire [15:0] rd_data;
 
+// µPD7220-compatible GDC (instance below the I/O block)
+wire  [7:0] gdc_status, gdc_rdata;
+wire [13:0] gdc_sad;
+wire        gdc_de, gdc_busy;
+wire        e_req, e_we, e_ack;
+wire [23:0] e_addr;
+wire  [2:0] e_len;
+wire [127:0] e_din;
+wire  [7:0] e_wen;
+
+// gdc client owner: the GDC drawing engine or the temporary word port, held until the
+// ack (a requester never drops its request before the ack, except on reset)
+wire        gdc_ack;
+reg   [1:0] gdc_own = 0;          // 0 none, 1 GDC, 2 word port
+wire        gdc_req = (gdc_own == 2'd1) ? e_req : (gdc_own == 2'd2) ? gw_req : 1'b0;
+always @(posedge clk_sys) begin
+	if (gdc_own == 2'd0) begin
+		if (e_req) gdc_own <= 2'd1;
+		else if (gw_req) gdc_own <= 2'd2;
+	end else if (gdc_ack || !gdc_req) gdc_own <= 2'd0;
+end
+wire         gdc_we   = (gdc_own == 2'd1) ? e_we : 1'b1;
+wire  [23:0] gdc_addr = (gdc_own == 2'd1) ? e_addr : {8'hFF, gw_ptr};
+wire   [2:0] gdc_len  = (gdc_own == 2'd1) ? e_len : 3'd0;
+wire [127:0] gdc_din  = (gdc_own == 2'd1) ? e_din : {112'd0, gw_data};
+wire   [7:0] gdc_wen  = (gdc_own == 2'd1) ? e_wen : 8'h01;
+assign       e_ack    = gdc_ack && gdc_own == 2'd1;
+assign       gw_ack   = gdc_ack && gdc_own == 2'd2;
+
 sdram_ctl sdram (
 	.clk(clk_sys), .init(!pll_locked), .ready(ram_ready),
 	.sd_addr(SDRAM_A), .sd_data(SDRAM_DQ), .sd_ba(SDRAM_BA),
@@ -231,8 +260,8 @@ sdram_ctl sdram (
 	.cpu_req(ram_req), .cpu_we(ram_we), .cpu_addr(ram_addr), .cpu_din({8'h00, ram_din}),
 	.cpu_bs(2'b01), .cpu_ack(ram_ack), .cpu_dout(ram_dout),
 	.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
-	.gdc_req(gw_req), .gdc_we(1'b1), .gdc_addr({8'hFF, gw_ptr}), .gdc_len(3'd0),
-	.gdc_din({112'd0, gw_data}), .gdc_wen(8'h01), .gdc_ack(gw_ack),
+	.gdc_req(gdc_req), .gdc_we(gdc_we), .gdc_addr(gdc_addr), .gdc_len(gdc_len),
+	.gdc_din(gdc_din), .gdc_wen(gdc_wen), .gdc_ack(gdc_ack),
 	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data)
 );
 
@@ -291,6 +320,8 @@ always @(posedge clk_sys) begin
 			4'h7: dbg_rd <= gfx_sum[15:8];
 			4'h8: dbg_rd <= gfx_lines[7:0];    // lines fetched in the last frame (400)
 			4'h9: dbg_rd <= {7'd0, gfx_lines[8]};
+			4'hA: dbg_rd <= gdc_status;          // GDC status register
+			4'hB: dbg_rd <= {gdc_own, 4'd0, gdc_de, gdc_busy};
 			default: dbg_rd <= 8'h00;
 		endcase
 		dbg_ack_r <= ~dbg_ack_r;
@@ -356,7 +387,7 @@ text80 video (
 );
 
 // layer mixing: text and graphics pixels are registered on the same pix_ce edge
-wire show_gfx  = g_lctl[0] && g_act;
+wire show_gfx  = g_lctl[0] && gdc_de && g_act;
 wire text_wins = g_lctl[1] && (txt_fg || (!g_lctl[2] && g_act)) &&
                  !(g_lctl[3] && show_gfx && g_idx != 4'd0);
 wire [5:0] mix_r = text_wins ? txt_r : show_gfx ? g_r : 6'd0;
@@ -379,7 +410,7 @@ assign VGA_VS = txt_vs;
 // graphics layer: line fetch from bank 255, palette
 gfx_video gfx_video (
 	.clk(clk_sys), .reset(reset), .enable(boot_done), .pix_ce(pix_ce),
-	.hc(hcount), .vc(vcount), .base(24'hFF0000),
+	.hc(hcount), .vc(vcount), .base({gdc_sad[13:1], 3'b000}),
 	.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
 	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data),
 	.pal_we(g_pal_we), .pal_idx(g_pidx), .pal_rgb(g_pal_rgb),
@@ -527,6 +558,8 @@ always @(*) begin
 		8'hC3: io_q = us_lat[15:8];
 		8'hC4: io_q = {5'd0, fs_over, fs_txing, fs_ready};
 		8'hC5: io_q = fs_rx;
+		8'hD0: io_q = gdc_status;
+		8'hD1: io_q = gdc_rdata;
 		8'hD2: io_q = {4'h0, g_color};
 		8'hD3: io_q = {4'h0, g_wen};
 		8'hD4: io_q = {4'h0, g_pidx};
@@ -682,6 +715,27 @@ always @(posedge clk_sys) begin
 	if (img_mounted[2]) begin mounted[2] <= (img_size != 0); dsize2 <= img_size[32:9]; end
 	if (img_mounted[3]) begin mounted[3] <= (img_size != 0); dsize3 <= img_size[32:9]; end
 end
+
+// µPD7220-compatible GDC: $D0 status / parameter, $D1 read data / command. Writes to
+// $D2 (colour), $D3 (plane enable) and $D7 (read plane) also go through its FIFO, so
+// they take effect in order with the queued commands (the registers above are shadows
+// for reading back).
+gdc7220 gdc (
+	.clk(clk_sys), .reset(reset),
+	.wr_param(io_wr_start && A[7:0] == 8'hD0),
+	.wr_cmd(io_wr_start && A[7:0] == 8'hD1),
+	.wr_reg(io_wr_start && (A[7:0] == 8'hD2 || A[7:0] == 8'hD3 || A[7:0] == 8'hD7)),
+	.reg_sel(A[7:0] == 8'hD2 ? 2'd0 : A[7:0] == 8'hD3 ? 2'd1 : 2'd2),
+	.din(cpu_do),
+	.rd_pop(!io_rd && io_rd_d && last_rd_port == 8'hD1),
+	.status(gdc_status), .rdata(gdc_rdata),
+	.vsync(txt_vb), .hblank(txt_hb),
+	.de(gdc_de), .sad(gdc_sad),
+	.mem_req(e_req), .mem_we(e_we), .mem_addr(e_addr), .mem_len(e_len), .mem_din(e_din),
+	.mem_wen(e_wen), .mem_ack(e_ack),
+	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data),
+	.busy(gdc_busy)
+);
 
 // SN76489 sound generator (port E0h) and terminal bell (port E1h)
 sound sound (

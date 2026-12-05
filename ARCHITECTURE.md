@@ -86,6 +86,8 @@ standard serial protocol and uses a hardware shift register for **C128 fast seri
 | `$C5` | W | send a byte by fast serial (SRQ clock, DATA bits) |
 | `$C5` | R | received fast-serial byte |
 | `$C6` | W | fast-serial half-bit time in µs |
+| `$D0` | R/W | graphics: µPD7220 GDC status (read) / parameter (write) |
+| `$D1` | R/W | graphics: GDC read data (read) / command (write) |
 | `$D2` | R/W | graphics: drawing colour (bits 3–0) |
 | `$D3` | R/W | graphics: plane write enable (bits 3–0) |
 | `$D4` | R/W | graphics: palette index (resets the byte phase) |
