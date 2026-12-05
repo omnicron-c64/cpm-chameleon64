@@ -39,7 +39,10 @@ class Bridge:
     # ----- connection
     def attach(self, sock, telnet=True, server=False):
         sock.setblocking(False)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:            # not TCP (the tests' socketpair on Linux)
+            pass
         self.sock = sock
         self.tn = Telnet(server=server) if telnet else None
         self.to_net = bytearray(self.tn.greeting() if self.tn else b"")
