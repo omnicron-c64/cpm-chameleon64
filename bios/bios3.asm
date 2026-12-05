@@ -38,6 +38,7 @@ DLBA0:	equ	0B1h
 DCMD:	equ	0B5h
 DPTR:	equ	0B6h
 DDATA:	equ	0B7h
+DSIZE:	equ	0B8h			; size of the selected image in blocks (3 bytes)
 IECO:	equ	0C0h			; IEC out: bit0 ATN, 1 CLK, 2 DATA (1 = pull low)
 IECI:	equ	0C1h			; IEC in: same bits, 1 = line low
 USL:	equ	0C2h			; microsecond counter (read USL first)
@@ -242,7 +243,15 @@ sd1:	dec	b
 sd2:	rrca
 	ret	nc			; not mounted: HL = 0 (select error)
 	ld	a,(curdsk)
-	ld	l,a
+	bit	0,e			; login: find the image's format (phase A)
+	jr	nz,sd3
+	ld	hl,bimglog
+	call	bnkcall
+	ld	a,h			; unsupported image: select error
+	or	l
+	ret	z
+	ld	a,(curdsk)
+sd3:	ld	l,a
 	ld	h,0
 	add	hl,hl
 	ld	de,dtbl
@@ -304,7 +313,11 @@ dc1:	in	a,(DCMD)
 read:	ld	a,(curdsk)
 	cp	4
 	jp	nc,f71rd
-	call	setlba
+	call	imgt			; foreign image format?
+	jr	z,rd1
+	xor	a
+	jr	imgio
+rd1:	call	setlba
 	ld	a,1
 	call	dcmd
 	or	a
@@ -325,7 +338,22 @@ read:	ld	a,(curdsk)
 write:	ld	a,(curdsk)
 	cp	4
 	jp	nc,f71wr
-	call	setlba
+	call	imgt
+	jr	z,wr1
+	ld	a,2
+imgio:	ld	hl,bimgio		; Kaypro / C128 GCR image: banked driver
+	jp	bnkcall
+; Z if drive (curdsk) holds a native 8 MB image, else A = its imgtypt entry
+imgt:	ld	hl,imgtypt
+	ld	a,(curdsk)
+	add	a,l
+	ld	l,a
+	jr	nc,it1
+	inc	h
+it1:	ld	a,(hl)
+	or	a
+	ret
+wr1:	call	setlba
 	out	(DPTR),a
 	ld	a,(dmabnk)
 	out	(BANKP),a
@@ -354,20 +382,49 @@ dtbl:	defw	dph0,dph1,dph2,dph3,dph4,dph5
 ; 0FFFEh asks GENCPM to allocate the buffer.
 dph0:	defw	0
 	defb	0,0,0,0,0,0,0,0,0,0
-	defw	dpb,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
+	defw	dpba,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
 	defb	0
 dph1:	defw	0
 	defb	0,0,0,0,0,0,0,0,0,0
-	defw	dpb,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
+	defw	dpbb,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
 	defb	0
 dph2:	defw	0
 	defb	0,0,0,0,0,0,0,0,0,0
-	defw	dpb,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
+	defw	dpbc,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
 	defb	0
 dph3:	defw	0
 	defb	0,0,0,0,0,0,0,0,0,0
-	defw	dpb,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
+	defw	dpbd,0FFFEh,0FFFEh,0FFFEh,0FFFEh,0FFFEh
 	defb	0
+
+; A:-D: working DPBs (set at login from the image's format; start native, the
+; largest, so GENCPM sizes the vectors for it) and their formats:
+; 0 native 8 MB, 1 Kaypro (512-byte sectors, 10 per track), 2 C128 CP/M GCR
+dpba:	defw	128
+	defb	5,31,1
+	defw	2039,1023
+	defb	0FFh,0
+	defw	256,2
+	defb	2,3
+dpbb:	defw	128
+	defb	5,31,1
+	defw	2039,1023
+	defb	0FFh,0
+	defw	256,2
+	defb	2,3
+dpbc:	defw	128
+	defb	5,31,1
+	defw	2039,1023
+	defb	0FFh,0
+	defw	256,2
+	defb	2,3
+dpbd:	defw	128
+	defb	5,31,1
+	defw	2039,1023
+	defb	0FFh,0
+	defw	256,2
+	defb	2,3
+imgtypt: defb	0,0,0,0
 
 ; 8 MB: SPT 128 records, BSH 5 / BLM 31 (4 KB), EXM 1, DSM 2039, DRM 1023,
 ; AL0/AL1 for 8 directory blocks, CKS 256 (removable), OFF 2, PSH 2 / PHM 3 (512)
@@ -1414,7 +1471,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.6 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.7 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -2587,6 +2644,307 @@ sb5:	ld	de,40
 	ld	de,2000
 	jp	waitl
 
+; ------------------------------------------------------------ phase A
+; Foreign raw images on the SD slots A:-D:, recognised by their size in
+; 512-byte blocks (ports B8h-BAh after DSEL):
+;   400 Kaypro II (.img, cpmtools kpii order: block = track*10 + sector)
+;   800 Kaypro 4  (.img, kpiv: 80 logical tracks, sides alternate)
+;   341 C128 CP/M single sided .d64, 683 double sided .d71 (GCR sector
+;       layout as on a real 1571: zones + interleave 5, side 2 = tracks 36-70;
+;       track 1 sector 0 must start with "CBM")
+; anything else is our native 8 MB format.
+IMGNAT:	equ	0
+IMGKAY:	equ	1
+IMGGCR:	equ	2
+
+; login of drive A = (curdsk) 0..3: set imgtypt[d] and the drive's DPB
+bimglog: out	(DSEL),a
+	in	a,(DSIZE+2)		; size in blocks, bits 23..16
+	or	a
+	jr	nz,il_nat
+	in	a,(DSIZE+1)
+	ld	h,a
+	in	a,(DSIZE)
+	ld	l,a
+	ld	de,400
+	call	il_cmp
+	ld	de,mfmtab+5*31+4	; KayPro II DPB (generated table, entry 5)
+	jr	z,il_kay
+	ld	de,800
+	call	il_cmp
+	ld	de,mfmtab+4*31+4	; KayPro IV DPB (entry 4)
+	jr	z,il_kay
+	ld	de,341
+	call	il_cmp
+	jr	z,il_gcr
+	ld	de,683
+	call	il_cmp
+	jr	z,il_gcr
+	ld	de,4000h		; smaller than 8 MB and unknown: refuse it
+	or	a			; rather than write over a foreign image
+	sbc	hl,de
+	jr	c,il_bad
+il_nat:	ld	de,dpb
+	ld	a,IMGNAT
+	jr	il_set
+il_kay:	ld	a,IMGKAY
+	jr	il_set
+il_gcr:	ld	hl,0			; boot sector: block 0, first half
+	call	blkrd
+	jr	c,il_bad
+	ld	a,(blkbuf)		; not a C128 CP/M disk (plain CBM, C64
+	cp	'C'			; CP/M ...): refuse
+	jr	nz,il_bad
+	ld	a,(blkbuf+1)
+	cp	'B'
+	jr	nz,il_bad
+	ld	a,(blkbuf+2)
+	cp	'M'
+	jr	nz,il_bad
+	ld	a,(blkbuf+255)
+	inc	a
+	ld	de,dpbds		; last byte 0FFh: double sided
+	jr	z,il_g2
+	ld	de,dpbss
+il_g2:	ld	a,IMGGCR
+il_set:	push	de			; DE = DPB to install, A = type
+	ld	hl,imgtypt
+	ld	c,a
+	ld	a,(curdsk)
+	ld	e,a
+	ld	d,0
+	add	hl,de
+	ld	(hl),c
+	ld	hl,dpba			; this drive's DPB: dpba + 17 * d
+	ld	de,17
+	inc	a
+il_s1:	dec	a
+	jr	z,il_s2
+	add	hl,de
+	jr	il_s1
+il_s2:	ex	de,hl
+	pop	hl
+	ld	bc,17
+	ldir
+	ld	hl,1			; HL <> 0: select ok
+	ret
+il_bad:	ld	hl,0			; HL = 0: select error
+	ret
+; Z if HL = DE (HL kept)
+il_cmp:	push	hl
+	or	a
+	sbc	hl,de
+	pop	hl
+	ret
+
+; READ / WRITE (A = 0 / 2) on a Kaypro or GCR image.  A = 0 ok, 1 error.
+bimgio:	ld	(fop),a
+	ld	hl,(dmaadr)
+	ld	(fdma),hl
+	ld	a,(curdsk)
+	out	(DSEL),a
+	ld	hl,imgtypt
+	ld	e,a
+	ld	d,0
+	add	hl,de
+	ld	a,(hl)
+	cp	IMGKAY
+	jr	nz,ig1
+	; Kaypro: one 512-byte sector = one block, track * 10 + sector
+	ld	hl,512
+	ld	(fsize),hl
+	ld	hl,(curtrk)
+	ld	d,h
+	ld	e,l
+	add	hl,hl
+	add	hl,hl
+	add	hl,de
+	add	hl,hl			; * 10
+	ld	a,(cursec)
+	ld	e,a
+	ld	d,0
+	add	hl,de
+	ld	a,(fop)
+	or	a
+	jr	nz,ik2
+	call	blkrd
+	jr	c,ig_err
+	ld	hl,blkbuf
+	jr	ig_todma
+ik2:	push	hl
+	ld	de,blkbuf
+	call	ig_fromdma
+	pop	hl
+	call	blkwr
+	jr	c,ig_err
+	xor	a
+	ret
+ig_todma: ld	(fbp),hl		; copy (fsize) bytes at HL (bank 0) to DMA
+	xor	a
+	ld	(xsb),a
+	ld	a,(dmabnk)
+	ld	(xdb),a
+	ld	de,(fdma)
+	ld	bc,(fsize)
+	call	bxcopy
+	xor	a
+	ret
+ig_fromdma: ld	a,(dmabnk)		; DMA -> blkbuf (Kaypro) / f71buf (GCR)
+	ld	(xsb),a
+	xor	a
+	ld	(xdb),a
+	ld	hl,(fdma)
+	ld	bc,(fsize)
+	jp	bxcopy
+ig_err:	ld	a,1
+	ret
+	; C128 GCR: the 1 KB "track" is four 256-byte sectors placed by xlat
+ig1:	ld	hl,1024
+	ld	(fsize),hl
+	ld	a,(fop)
+	or	a
+	jr	z,ig2
+	ld	de,f71buf
+	call	ig_fromdma
+ig2:	ld	hl,(curtrk)
+	add	hl,hl
+	add	hl,hl
+	ld	(fnr),hl
+	ld	hl,f71buf
+	ld	(fbp),hl
+	ld	a,4
+	ld	(fcnt),a
+ig3:	ld	hl,(fnr)
+	call	xlat			; (ftrk) 1..70, (fsec)
+	ld	a,(ftrk)
+	ld	b,a
+	ld	a,(fsec)
+	ld	c,a
+	call	gcrlin			; HL = 256-byte sector index in the image
+	srl	h
+	rr	l			; block, CY = second half
+	ld	a,0
+	rla
+	ld	(fhalf),a
+	push	hl
+	call	blkrd
+	pop	hl
+	jr	c,ig_err
+	ld	de,blkbuf		; DE = this sector inside blkbuf
+	ld	a,(fhalf)
+	or	a
+	jr	z,ig4
+	inc	d
+ig4:	ld	a,(fop)
+	or	a
+	jr	nz,ig5
+	ex	de,hl			; read: blkbuf part -> f71buf
+	ld	de,(fbp)
+	ld	bc,256
+	ldir
+	jr	ig6
+ig5:	push	hl			; write: f71buf part -> blkbuf, write back
+	ld	hl,(fbp)
+	ld	bc,256
+	ldir
+	pop	hl
+	call	blkwr
+	jr	c,ig_err
+ig6:	ld	hl,(fbp)
+	inc	h
+	ld	(fbp),hl
+	ld	hl,(fnr)
+	inc	hl
+	ld	(fnr),hl
+	ld	hl,fcnt
+	dec	(hl)
+	jr	nz,ig3
+	ld	a,(fop)
+	or	a
+	ld	hl,f71buf
+	jp	z,ig_todma		; read: deliver the 1 KB
+	xor	a			; write: done
+	ret
+
+; HL = linear 256-byte sector index of track B (1..70), sector C in a
+; .d64/.d71 image (side 2 = tracks 36..70 after the 683 sectors of side 1)
+gcrlin:	ld	hl,0
+	ld	a,b
+	cp	36
+	jr	c,gl1
+	sub	35
+	ld	hl,683
+gl1:	ld	b,a
+	ld	e,1
+gl2:	ld	a,e
+	cp	b
+	jr	z,gl3
+	ld	a,e
+	cp	18
+	ld	a,21
+	jr	c,gl2a
+	ld	a,e
+	cp	25
+	ld	a,19
+	jr	c,gl2a
+	ld	a,e
+	cp	31
+	ld	a,18
+	jr	c,gl2a
+	ld	a,17
+gl2a:	add	a,l
+	ld	l,a
+	jr	nc,gl2b
+	inc	h
+gl2b:	inc	e
+	jr	gl2
+gl3:	ld	a,c
+	add	a,l
+	ld	l,a
+	ret	nc
+	inc	h
+	ret
+
+; read / write block HL of the selected image (DSEL already set) via
+; blkbuf; CY on error
+blkrd:	call	blklba
+	ld	a,1
+	call	bdcmd
+	ret	c
+	xor	a
+	out	(DPTR),a
+	ld	hl,blkbuf
+	ld	c,DDATA
+	ld	b,0
+	inir
+	inir
+	or	a
+	ret
+blkwr:	call	blklba
+	xor	a
+	out	(DPTR),a
+	ld	hl,blkbuf
+	ld	c,DDATA
+	ld	b,0
+	otir
+	otir
+	ld	a,2
+	jr	bdcmd
+blklba:	ld	a,l
+	out	(DLBA0),a
+	ld	a,h
+	out	(DLBA0+1),a
+	xor	a
+	out	(DLBA0+2),a
+	out	(DLBA0+3),a
+	ret
+bdcmd:	out	(DCMD),a
+bd1:	in	a,(DCMD)
+	rrca
+	jr	c,bd1
+	rrca				; CY = error
+	ret
+
 ; ---- banked strings and variables
 s_nomfm: defb	0Dh,0Ah,"BIOS: unknown MFM disk format",0Dh,0Ah,0
 s_mfmq:	defb	0Dh,0Ah,"MFM disk - format?",0
@@ -2633,4 +2991,6 @@ fncand:	defb	0
 fcand:	defs	2*MFMN,0
 fcand2:	defs	2*MFMN,0
 fqbuf:	defs	6,0
+fhalf:	defb	0
+blkbuf:	defs	512,0			; phase A block buffer
 f71buf:	defs	1024,0
