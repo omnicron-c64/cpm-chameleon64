@@ -12,6 +12,10 @@ import socket
 KNOWN_HOSTS = os.path.join(os.path.expanduser("~"), ".chammodem_known_hosts")
 
 
+class AuthError(OSError):
+    pass
+
+
 class SSHConn:
     """A paramiko shell channel behind the bridge's connection interface."""
 
@@ -103,7 +107,7 @@ def connect(host, port=22, user=None, password=None, key=None, timeout=15,
                       % (host, KNOWN_HOSTS))
     except paramiko.AuthenticationException:
         client.close()
-        raise OSError("SSH login to %s failed" % host)
+        raise AuthError("SSH login to %s failed" % host)
     except paramiko.SSHException as e:
         client.close()
         raise OSError("SSH: %s" % e)

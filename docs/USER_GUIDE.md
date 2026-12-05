@@ -227,15 +227,16 @@ On the PC (in `pc/chammodem`):
 
 | Command | Effect |
 |---|---|
-| `python modem.py` | Hayes modem on the serial port (below); takes calls on port 6400 (`--listen PORT`, `--listen 0` for none, `--bind 127.0.0.1` for this PC only) |
+| `python chammodem.py` | the modem in a window (below): status lights, a monitor of the serial traffic, phonebook and settings editors, a USB debug panel (memory read/write, CPU samples, serial registers) and a Release USB button for `chacocmd`; `--nogui` runs it in a console, `--demo` without a Chameleon. Linux needs `python3-tk` |
+| `python modem.py` | Hayes modem on the serial port (below), console only; takes calls on port 6400 (`--listen PORT`, `--listen 0` for none, `--bind 127.0.0.1` for this PC only) |
 | `python bridge.py --connect host[:port]` | connect the serial port to a telnet host (port 23 by default); `--raw` for plain TCP |
 | `python bridge.py --listen 6400` | take incoming telnet calls on port 6400; carrier (DCD) is on during a call |
 | `python serlink.py --echo 600` | echo test for `STERM` |
 | `python serlink.py --sink` / `--source 32768` | the PC side of `SERTEST T` / `SERTEST R` |
 | `python chamusb.py --dump 0x100 0x80` | memory dump over USB, like `chacocmd --dumpmem` |
 
-Only one program can use the USB link at a time: stop these before running `chacocmd`
-or flashing.
+Only one program can use the USB link at a time: stop these (or press Release USB in
+the window) before running `chacocmd` or flashing.
 
 ### The modem (`modem.py`)
 
@@ -245,7 +246,7 @@ Terminal and BBS programs talk to it with AT commands, as to a Hayes modem:
 |---|---|
 | `ATDT host[:port]` | telnet call (port 23 by default); `ATDP` and `ATD` are the same |
 | `ATDT raw:host:port` | plain TCP call, no telnet handling |
-| `ATDT ssh:user@host[:port]` | SSH session (needs `pip install paramiko`; key or agent login, or a password in the phonebook) |
+| `ATDT ssh:user@host[:port]` | SSH session (needs `pip install paramiko`; key or agent login, a password in the phonebook, or one typed into the window when asked) |
 | `ATDT 5551234`, `ATDS name` | phonebook entry |
 | `+++` | back to command mode during a call (1 s pause before and after; S12) |
 | `ATO` / `ATH` | back online / hang up |

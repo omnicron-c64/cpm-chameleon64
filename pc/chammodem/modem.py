@@ -83,6 +83,8 @@ class Modem:
         self.esc = 0
         self.t_last = 0.0               # time of the last byte from CP/M while online
         self.local_hangup = False
+        self.ask_password = None        # callback(user, host) -> password or None
+        self.peer = ""                  # who the call is with, for the GUI
         self.reset_profile()
 
     # ----- settings
@@ -197,6 +199,7 @@ class Modem:
         self.link.set_lines(ri=False)
         self.s[1] = 0
         self.log("answered %s:%d" % addr)
+        self.peer = "call from %s:%d" % addr
         self._online(s, telnet=self.cfg.get("answer_telnet", True), server=True)
 
     # ----- dialling
@@ -253,13 +256,24 @@ class Modem:
             try:
                 if kind == "ssh":
                     import sshconn
-                    conn = sshconn.connect(
-                        host, port, entry.get("user"), entry.get("password"),
-                        entry.get("key") and os.path.expanduser(entry["key"]),
-                        timeout=timeout,
-                        term=entry.get("term", self.cfg.get("term", "adm31")),
-                        width=self.cfg.get("columns", 80), height=self.cfg.get("rows", 24),
-                        log=self.log)
+
+                    def ssh(password):
+                        return sshconn.connect(
+                            host, port, entry.get("user"), password,
+                            entry.get("key") and os.path.expanduser(entry["key"]),
+                            timeout=timeout,
+                            term=entry.get("term", self.cfg.get("term", "adm31")),
+                            width=self.cfg.get("columns", 80),
+                            height=self.cfg.get("rows", 24), log=self.log)
+                    try:
+                        conn = ssh(entry.get("password"))
+                    except sshconn.AuthError:
+                        if not self.ask_password or entry.get("password"):
+                            raise
+                        pw = self.ask_password(entry.get("user") or "", host)
+                        if not pw or self.dial_token is not token:
+                            raise
+                        conn = ssh(pw)
                 else:
                     conn = socket.create_connection((host, port), timeout=timeout)
                 r = conn
@@ -296,6 +310,7 @@ class Modem:
             self.state = "command"
             self.result(r.result)
         else:
+            self.peer = "%s %s:%d" % self.dial_target
             self._online(r, telnet=kind == "telnet", server=False)
 
     def _online(self, conn, telnet, server):
