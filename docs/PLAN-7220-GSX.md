@@ -12,7 +12,7 @@ driver so GSX programs draw in colour. Target: core v0.6.
 | Command set | the real 7220 commands (RESET, SYNC, PITCH, CURS, MASK, WDAT/RDAT, FIGS/FIGD, GCHRD, PRAM, ZOOM, CCHAR, START/BCTRL) | existing 7220 code and drivers can be adapted |
 | Colour hardware | one 7220 plus a colour/plane register: each drawn pixel writes the current colour into all 4 planes | the GSX driver draws any colour with one 7220 command |
 | Display timing | SYNC parameters accepted, scan-out fixed at 640×400, 70 Hz | the monitor timing stays the same |
-| Video memory | 4 planes × 32 KB in SDRAM bank 255 | RAM disk shrinks by 64 KB; no byte masking needed |
+| Video memory | 4 planes × 32 KB in SDRAM bank 255, plane words interleaved | RAM disk shrinks by 64 KB; one SDRAM row per pixel RMW and per line fetch |
 | Ports | own port pair for the 7220 plus colour, plane mask, palette and layer registers | fixed in phase 0 (QX-10 compatibility considered) |
 | Text and graphics | text drawn over graphics, black transparent; each layer switchable | existing software looks the same |
 
@@ -54,6 +54,20 @@ driver so GSX programs draw in colour. Target: core v0.6.
 - SIM build: the driver's GDC command stream under RunCPM, rendered by the Python model.
 - `ASSIGN.SYS`, `GSXTEST.COM`, a colour demo.
 
+### 4b. Open GSX runtime (so the disk image can ship complete)
+- Our own `GSX.SYS`: BDOS 115 trap, ASSIGN.SYS table, PRL loader, NDC ↔ pixel
+  conversion, written from the published specification (Seasip, GSX-80 programmer's guide).
+  It keeps the layout the GENGRAF leech of existing GSX programs pokes (jump to the trap,
+  jump to the real BDOS, current device, 55-byte assignment table), so GSXTEST and other
+  GENGRAF'd programs run with it. Note: the DRI source has been read for this project, so
+  this is an independent implementation, not a strict clean-room one.
+- Our own loader for our own GSX programs: a CP/M 3 RSX that hooks BDOS 115 (attached with
+  GENCOM), or a GENGRAF-style leech.
+- Drawing algorithms (Bresenham lines and circles, scan-line polygon fill, clipping) are
+  written for the driver in Z80 assembly. EmuTOS's VDI (GPL) may be used as a reference;
+  before copying any of its code, each file's licence header is checked: the project pages
+  say GPL-2.0, and GPL-2.0-only code cannot be combined with this GPL-3.0 repository.
+
 ### 5. Integration and release
 - `mksys.sh` adds the GSX files when `extern/gsx` exists; docs; core v0.6 + BIOS v1.4.
 
@@ -68,4 +82,5 @@ driver so GSX programs draw in colour. Target: core v0.6.
 | Phase | State |
 |---|---|
 | 0 | done: `docs/GDC7220.md`; GSX-80 source and GSXTEST in `/root/gsx` on the build host |
-| 1–5 | not started |
+| 1 | in progress: `rtl/sdram_ctl.v`, `rtl/gfx_fetch.v`, `tb/tb_sdram.v` (simulation passes) |
+| 2–5 | not started |

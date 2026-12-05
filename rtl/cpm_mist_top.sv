@@ -77,7 +77,7 @@ localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"O6,Chars 80-FF,Kaypro graphics,Latin-1;",
 	"O7,Terminal,ADM-31 (C128),Kaypro;",
 	"T0,Reset;",
-	"V,v0.5"
+	"V,v0.6"
 };
 
 wire [63:0] status;
@@ -146,7 +146,8 @@ user_io #(.STRLEN(CONF_LEN), .SD_IMAGES(4), .PS2DIV(1000)) user_io (
 
 // power-on: wait for the PLL, run the SDRAM init sequence, then release the Z80
 reg  [12:0] por = 0;
-wire        boot_done = (por == 13'h1fff);
+wire        ram_ready;
+wire        boot_done = (por == 13'h1fff) && ram_ready;
 always @(posedge clk_sys)
 	if (!pll_locked) por <= 0;
 	else if (!boot_done) por <= por + 1'd1;
@@ -200,19 +201,37 @@ wire [7:0] mbank   = (A[15:14] == 2'b11) ? 8'd0 : bank;
 
 // ------------------------------------------------------------------ SDRAM
 // One Z80 byte per 16-bit word (low byte). Word address {bank, A}.
+// Shared controller: Z80 / debug bridge (cpu port), graphics fetch (vid port),
+// graphics drawing engine (gdc port, phase 3).
 reg  [23:0] ram_addr = 0;
 reg   [7:0] ram_din = 0;
-reg         ram_we = 0, ram_ce = 0, ram_ref = 0;
+reg         ram_we = 0, ram_req = 0;
 wire [15:0] ram_dout;
+wire        ram_ack;
 
-sdram sdram (
+wire        vid_req, vid_ack;
+wire [23:0] vid_addr;
+wire  [2:0] vid_len;
+wire        rd_valid;
+wire  [1:0] rd_cli;
+wire  [2:0] rd_idx;
+wire [15:0] rd_data;
+
+sdram_ctl sdram (
+	.clk(clk_sys), .init(!pll_locked), .ready(ram_ready),
 	.sd_addr(SDRAM_A), .sd_data(SDRAM_DQ), .sd_ba(SDRAM_BA),
 	.sd_cs(SDRAM_nCS), .sd_we(SDRAM_nWE), .sd_ras(SDRAM_nRAS), .sd_cas(SDRAM_nCAS),
 	.sd_dqml(SDRAM_DQML), .sd_dqmh(SDRAM_DQMH),
-	.init(!pll_locked), .clk(clk_sys),
-	.bs(2'b01), .addr(ram_addr), .din({8'h00, ram_din}), .dout(ram_dout),
-	.refresh(ram_ref), .ce(ram_ce), .we(ram_we)
+	.cpu_req(ram_req), .cpu_we(ram_we), .cpu_addr(ram_addr), .cpu_din({8'h00, ram_din}),
+	.cpu_bs(2'b01), .cpu_ack(ram_ack), .cpu_dout(ram_dout),
+	.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
+	.gdc_req(1'b0), .gdc_we(1'b0), .gdc_addr(24'd0), .gdc_len(3'd0),
+	.gdc_din(128'd0), .gdc_wen(8'd0), .gdc_ack(),
+	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data)
 );
+
+wire [15:0] gfx_sum;
+wire  [8:0] gfx_lines;
 
 // USB debug bridge (same toggle handshake as the C64 core)
 reg  [2:0] dbg_req_s = 0;
@@ -222,52 +241,35 @@ assign DBG_RDATA = dbg_rd;
 assign DBG_ACK   = dbg_ack_r;
 wire dbg_pending = (dbg_req_s[2] != dbg_ack_r);
 
-reg  [1:0] owner = 0;       // 0 cpu, 1 dbg, 2 refresh
-reg  [3:0] rcnt = 0;
+reg  [1:0] owner = 0;       // 0 cpu, 1 dbg
 reg        busy = 0;
 reg        served = 0;      // the current Z80 memory cycle has been done
 reg  [7:0] ram_q = 0;
-reg  [8:0] ref_timer = 0;
 wire       cpu_mem_req = (mem_rd || mem_wr) && !served && !(mem_rd && rom_sel);
 
 reg  [7:0] last_out_port = 0, last_out_data = 0;
 
+// refresh is done inside sdram_ctl; here only the Z80 and the debug bridge share its cpu port
 always @(posedge clk_sys) begin
 	dbg_req_s <= {dbg_req_s[1:0], DBG_REQ};
 	if (rd_n && wr_n) served <= 0;
-	ref_timer <= ref_timer + 1'd1;
 
 	if (!busy) begin
-		ram_ce <= 0; ram_ref <= 0; ram_we <= 0;
-		if (!ram_ce && !ram_ref) begin
-			if (!boot_done) begin
-				// SDRAM init: the controller needs a stream of cycles to run its mode setup
-				if (ref_timer[3:0] == 0) begin ram_ref <= 1; owner <= 2'd2; busy <= 1; rcnt <= 0; end
-			end else if (cpu_mem_req) begin
-				ram_addr <= {mbank, A};
-				ram_din  <= cpu_do;
-				ram_we   <= mem_wr;
-				ram_ce   <= 1; owner <= 2'd0; busy <= 1; rcnt <= 0;
-			end else if (dbg_pending && !DBG_ADDR[30]) begin
-				ram_addr <= DBG_ADDR[23:0];
-				ram_din  <= DBG_WDATA;
-				ram_we   <= DBG_WE;
-				ram_ce   <= 1; owner <= 2'd1; busy <= 1; rcnt <= 0;
-			end else if (ref_timer == 0) begin
-				// ~8 us between refreshes at 50.4 MHz
-				ram_ref <= 1; owner <= 2'd2; busy <= 1; rcnt <= 0;
-			end
+		if (boot_done && cpu_mem_req) begin
+			ram_addr <= {mbank, A};
+			ram_din  <= cpu_do;
+			ram_we   <= mem_wr;
+			ram_req  <= 1; owner <= 2'd0; busy <= 1;
+		end else if (boot_done && dbg_pending && !DBG_ADDR[30]) begin
+			ram_addr <= DBG_ADDR[23:0];
+			ram_din  <= DBG_WDATA;
+			ram_we   <= DBG_WE;
+			ram_req  <= 1; owner <= 2'd1; busy <= 1;
 		end
-	end else begin
-		rcnt <= rcnt + 1'd1;
-		if (rcnt == 4'd8) begin
-			busy <= 0; ram_ce <= 0; ram_ref <= 0; ram_we <= 0;
-			case (owner)
-				2'd0: begin ram_q <= ram_dout[7:0]; served <= 1; end
-				2'd1: begin dbg_rd <= ram_dout[7:0]; dbg_ack_r <= ~dbg_ack_r; end
-				default: ;
-			endcase
-		end
+	end else if (ram_ack) begin
+		ram_req <= 0; busy <= 0;
+		if (owner == 2'd0) begin ram_q <= ram_dout[7:0]; served <= 1; end
+		else begin dbg_rd <= ram_dout[7:0]; dbg_ack_r <= ~dbg_ack_r; end
 	end
 
 	// debug window at 0x40000000: CPU bus state, no SDRAM access
@@ -279,6 +281,10 @@ always @(posedge clk_sys) begin
 			4'h3: dbg_rd <= {reset, served, busy, m1_n, mreq_n, iorq_n, rd_n, wr_n};
 			4'h4: dbg_rd <= last_out_port;
 			4'h5: dbg_rd <= last_out_data;
+			4'h6: dbg_rd <= gfx_sum[7:0];      // graphics fetch: low-byte sum of the last frame
+			4'h7: dbg_rd <= gfx_sum[15:8];
+			4'h8: dbg_rd <= gfx_lines[7:0];    // lines fetched in the last frame (400)
+			4'h9: dbg_rd <= {7'd0, gfx_lines[8]};
 			default: dbg_rd <= 8'h00;
 		endcase
 		dbg_ack_r <= ~dbg_ack_r;
@@ -337,6 +343,16 @@ osd #(.OSD_COLOR(3'd4), .OSD_AUTO_CE(1'b0), .USE_BLANKS(1'b1), .OUT_COLOR_DEPTH(
 );
 assign VGA_HS = txt_hs;
 assign VGA_VS = txt_vs;
+
+// graphics line fetch (phase 1: load and data-path test only, nothing displayed)
+gfx_fetch gfx_fetch (
+	.clk(clk_sys), .enable(boot_done),
+	.hblank(txt_hb), .vblank_pulse(vblank_pulse), .base(24'hFF0000),
+	.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
+	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data),
+	.lb_addr(8'd0), .lb_q(),
+	.frame_sum(gfx_sum), .lines_done(gfx_lines)
+);
 
 // ------------------------------------------------------------------ keyboard queue
 reg  [9:0] kfifo [0:15];
