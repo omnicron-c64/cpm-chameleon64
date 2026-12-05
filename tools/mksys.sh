@@ -9,6 +9,7 @@ R=/root/cpmrun
 OUT=$C/disk
 mkdir -p $OUT
 
+python3 $C/tools/reglint.py $C/bios/bios3.asm $C/util/*.asm
 python3 $C/tools/mkspr.py $C/bios/bios3.asm $OUT/BNKBIOS3.SPR --common
 
 # GENCPM under RunCPM: every answer is the default (see tools/gencpm_probe.sh for the dialogue)

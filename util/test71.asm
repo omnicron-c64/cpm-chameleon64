@@ -25,7 +25,7 @@ start:	ld	sp,stack
 	ld	(fastreq),a
 	ld	de,t_i0
 	call	print
-	ld	hl,c_i0
+	ld	hl,cmdi0
 	ld	b,2
 	call	bsend
 	jp	c,tnodrv
@@ -33,7 +33,7 @@ start:	ld	sp,stack
 	; 2: "U0>M1" plain serial, then dump the buffer
 	ld	de,t_m1s
 	call	print
-	ld	hl,c_m1
+	ld	hl,cmdm1
 	ld	b,5
 	call	bsend
 	jp	c,tnodrv
@@ -44,7 +44,7 @@ start:	ld	sp,stack
 	ld	(fastreq),a
 	ld	de,t_m1f
 	call	print
-	ld	hl,c_m1
+	ld	hl,cmdm1
 	ld	b,5
 	call	bsend
 	jp	c,tnodrv
@@ -66,7 +66,7 @@ ss9:	ld	de,t_nost
 ; M-R $0200, 42 bytes; print what comes back as hex
 mrdump:	ld	de,t_mr
 	call	print
-	ld	hl,c_mr
+	ld	hl,cmdmr
 	ld	b,6
 	call	bsend
 	jr	c,md9
@@ -102,8 +102,8 @@ md9:	call	busfree
 	ld	de,t_nost
 	jp	print
 
-c_i0:	defb	"I0"
-c_mr:	defb	"M-R",00h,02h,42
+cmdi0:	defb	"I0"
+cmdmr:	defb	"M-R",00h,02h,42
 t_st:	defb	0Dh,0Ah,"Status at start: $"
 t_i0:	defb	"I0: $"
 t_m1s:	defb	"U0>M1 (plain): $"
@@ -678,10 +678,10 @@ bootsec: defb	"CBM",0,0,0,0,0,0
 	defb	0A9h,08h,8Dh,0EFh,0FFh,0A9h,00h,8Dh,0F0h,0FFh,4Ch,0D0h,0FFh
 bootse:
 
-c_m1:	defb	"U0>M1"
-c_m1e:
-c_n0:	defb	"N0:CPM PLUS,65"
-c_n0e:
+cmdm1:	defb	"U0>M1"
+cmdm1e:
+cmdn0:	defb	"N0:CPM PLUS,65"
+cmdn0e:
 
 s_hello: defb	"FORMAT71 - C128 CP/M double sided disk in the 1571 (drive 8, E:)",0Dh,0Ah
 	defb	"ALL DATA ON THE DISK IN THE 1571 WILL BE ERASED.",0Dh,0Ah

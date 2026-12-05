@@ -38,8 +38,8 @@ start:	ld	sp,stack
 	ld	(fastreq),a		; host announcement
 	ld	de,s_mode
 	call	print
-	ld	hl,c_m1			; 1571 (double sided) mode
-	ld	b,c_m1e-c_m1
+	ld	hl,cmdm1			; 1571 (double sided) mode
+	ld	b,cmdm1e-cmdm1
 	call	bsend
 	jp	c,nodrv
 	ld	de,50000
@@ -50,8 +50,8 @@ start:	ld	sp,stack
 	call	print
 	ld	de,s_fmt
 	call	print
-	ld	hl,c_n0
-	ld	b,c_n0e-c_n0
+	ld	hl,cmdn0
+	ld	b,cmdn0e-cmdn0
 	call	bsend
 	jp	c,nodrv
 	ld	b,40			; give the drive 2 s to start
@@ -737,10 +737,10 @@ bootsec: defb	"CBM",0,0,0,0,0,0
 	defb	0A9h,08h,8Dh,0EFh,0FFh,0A9h,00h,8Dh,0F0h,0FFh,4Ch,0D0h,0FFh
 bootse:
 
-c_m1:	defb	"U0>M1"
-c_m1e:
-c_n0:	defb	"N0:CPM PLUS,65"
-c_n0e:
+cmdm1:	defb	"U0>M1"
+cmdm1e:
+cmdn0:	defb	"N0:CPM PLUS,65"
+cmdn0e:
 
 s_hello: defb	"FORMAT71 - C128 CP/M double sided disk in the 1571 (drive 8, E:)",0Dh,0Ah
 	defb	"ALL DATA ON THE DISK IN THE 1571 WILL BE ERASED.",0Dh,0Ah
