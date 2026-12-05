@@ -24,7 +24,10 @@ module text80 (
 	output reg        vs,         // active high (400-line mode)
 	output reg        hblank,
 	output reg        vblank,
-	output reg        vblank_pulse
+	output reg        vblank_pulse,
+	output reg        fg,         // with r/g/b: the pixel is a text foreground pixel
+	output      [9:0] hcount,     // pixel counter (0..799), changes on pix_ce
+	output      [8:0] vcount      // line counter (0..448)
 );
 	// ---------------- memories ----------------
 	reg  [7:0] font [0:4095];
@@ -48,6 +51,8 @@ module text80 (
 	reg [9:0] hc = 0;
 	reg [8:0] vc = 0;
 	reg [5:0] frame = 0;
+	assign hcount = hc;
+	assign vcount = vc;
 	always @(posedge clk) begin
 		vblank_pulse <= 0;
 		if (pix_ce) begin
@@ -130,6 +135,7 @@ module text80 (
 			vs <=  (vc >= 9'd412 && vc < 9'd414);
 			hblank <= !(hc < 10'd640);
 			vblank <= !(vc < 9'd400);
+			fg <= hc < 10'd640 && vc < 9'd400 && !vctrl[3] && shreg[7];
 			if (hc < 10'd640 && vc < 9'd400 && !vctrl[3] && shreg[7]) begin
 				case (color)
 					2'd1:    begin r <= 6'd0;                    g <= at_cur[3] ? 6'd36 : 6'd63; b <= 6'd8;  end

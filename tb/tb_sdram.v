@@ -1,8 +1,8 @@
 // Testbench: sdram_ctl + gfx_fetch against sdram_model.
 //  1. cpu port: random writes (byte enables) and read-back, with gfx_fetch loading the bus
 //  2. gdc port: 8-word burst writes with word enables, burst read-back
-//  3. gfx_fetch: one full frame, 400 lines, checksum against the model memory
-// Run: iverilog -g2012 -o tb tb/tb_sdram.v tb/sdram_model.v rtl/sdram_ctl.v rtl/gfx_fetch.v && vvp tb
+//  3. gfx_video fetch: one full frame, 400 lines, checksum against the model memory
+// Run: iverilog -g2012 -o tb tb/tb_sdram.v tb/sdram_model.v rtl/sdram_ctl.v rtl/gfx_video.v && vvp tb
 `timescale 1ns/1ps
 module tb_sdram;
 	reg clk = 0;
@@ -48,24 +48,27 @@ module tb_sdram;
 	sdram_model ram (.clk(clk), .a(sa), .ba(sba), .cs_n(cs), .ras_n(ras), .cas_n(cas),
 		.we_n(we_n), .dqml(dqml), .dqmh(dqmh), .dq(sd));
 
-	// display timing like text80: 800 x 449 at 25.2 MHz -> 1600 x 449 clocks
-	reg [10:0] hc = 0; reg [8:0] vc = 0; reg hblank = 0, vpulse = 0, fetch_en = 0;
+	// display timing like text80: pix_ce every other clock, 800 x 449
+	reg pix_ce = 0, fetch_en = 0;
+	reg [9:0] hc = 0; reg [8:0] vc = 0;
+	wire vpulse = pix_ce && hc == 799 && vc == 448;
 	always @(posedge clk) begin
-		vpulse <= 0;
-		if (hc == 1599) begin
-			hc <= 0;
-			if (vc == 448) begin vc <= 0; vpulse <= 1; end else vc <= vc + 1;
-		end else hc <= hc + 1;
-		hblank <= (hc >= 1280);
+		pix_ce <= ~pix_ce;
+		if (pix_ce) begin
+			if (hc == 799) begin hc <= 0; vc <= (vc == 448) ? 0 : vc + 1; end
+			else hc <= hc + 1;
+		end
 	end
 
 	wire [15:0] fsum; wire [8:0] flines;
-	gfx_fetch fetch (
-		.clk(clk), .enable(fetch_en), .hblank(hblank), .vblank_pulse(vpulse),
+	gfx_video fetch (
+		.clk(clk), .reset(1'b0), .enable(fetch_en), .pix_ce(pix_ce), .hc(hc), .vc(vc),
 		.base(24'hFF0000),
 		.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
 		.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data),
-		.lb_addr(8'd0), .lb_q(), .frame_sum(fsum), .lines_done(flines)
+		.pal_we(1'b0), .pal_idx(4'd0), .pal_rgb(12'd0), .pal_ridx(4'd0), .pal_rq(),
+		.g_act(), .g_idx(), .g_r(), .g_g(), .g_b(),
+		.frame_sum(fsum), .lines_done(flines)
 	);
 
 	function [17:0] midx(input [23:0] wa);   // model index of a word address

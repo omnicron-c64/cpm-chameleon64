@@ -390,9 +390,10 @@ drvtbl:	ld	hl,dtbl			; GENCPM reads this LD HL,nnnn
 dtbl:	defw	dph0,dph1,dph2,dph3,dph4,dph5
 	defw	0,0,0,0,0,0,dphm,0,0,0
 
-; ---- M: RAM disk in SDRAM banks RDB0+1..255 (core v0.4: 8-bit bank
+; ---- M: RAM disk in SDRAM banks RDB0+1..254 (core v0.4: 8-bit bank
 ; register; bank RDB0 holds the "formatted" signature).  CP/M track t is
-; bank RDB0+t (t = 1..239, OFF 1), 128-byte records 0..383 at 0000-BFFF.
+; bank RDB0+t (t = 1..238, OFF 1), 128-byte records 0..383 at 0000-BFFF.
+; Bank 255 holds the graphics planes (core v0.6), so M: stops at bank 254.
 ; 4 KB blocks, 512 directory entries, about 11 MB; permanent (no checksums).
 RDB0:	equ	16
 dphm:	defw	0
@@ -401,7 +402,7 @@ dphm:	defw	0
 	defb	0
 dpbm:	defw	384			; 48 KB per track
 	defb	5,31,1			; 4 KB blocks, EXM 1 (DSM > 255)
-	defw	2867,511		; 239 * 12 blocks, 512 entries
+	defw	2855,511		; 238 * 12 blocks, 512 entries
 	defb	0F0h,0			; directory: 4 blocks
 	defw	8000h,1			; permanent drive, one reserved track
 	defb	0,0			; 128-byte physical records
@@ -1853,7 +1854,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v1.3 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.4 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -4078,6 +4079,8 @@ rp2:	add	hl,de			; HL = piece in the bank (0..95)
 	ret
 rgetpiece: call	rpiece
 	ld	a,b
+	cp	RDB0+239		; bank 255 = graphics: skip pieces of
+	ret	z			; images saved before BIOS v1.4
 	ld	(xsb),a
 	xor	a
 	ld	(xdb),a

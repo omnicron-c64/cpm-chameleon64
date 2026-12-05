@@ -77,7 +77,7 @@ localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"O6,Chars 80-FF,Kaypro graphics,Latin-1;",
 	"O7,Terminal,ADM-31 (C128),Kaypro;",
 	"T0,Reset;",
-	"V,v0.6"
+	"V,v0.5"
 };
 
 wire [63:0] status;
@@ -209,6 +209,12 @@ reg         ram_we = 0, ram_req = 0;
 wire [15:0] ram_dout;
 wire        ram_ack;
 
+// graphics: temporary Z80 word path into bank 255 (ports $D8-$DB, phase 2 only)
+reg         gw_req = 0;
+reg  [15:0] gw_ptr = 0;
+reg  [15:0] gw_data = 0;
+wire        gw_ack;
+
 wire        vid_req, vid_ack;
 wire [23:0] vid_addr;
 wire  [2:0] vid_len;
@@ -225,8 +231,8 @@ sdram_ctl sdram (
 	.cpu_req(ram_req), .cpu_we(ram_we), .cpu_addr(ram_addr), .cpu_din({8'h00, ram_din}),
 	.cpu_bs(2'b01), .cpu_ack(ram_ack), .cpu_dout(ram_dout),
 	.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
-	.gdc_req(1'b0), .gdc_we(1'b0), .gdc_addr(24'd0), .gdc_len(3'd0),
-	.gdc_din(128'd0), .gdc_wen(8'd0), .gdc_ack(),
+	.gdc_req(gw_req), .gdc_we(1'b1), .gdc_addr({8'hFF, gw_ptr}), .gdc_len(3'd0),
+	.gdc_din({112'd0, gw_data}), .gdc_wen(8'h01), .gdc_ack(gw_ack),
 	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data)
 );
 
@@ -320,7 +326,24 @@ reg         t_we = 0;
 wire  [7:0] t_dout;
 wire        vblank_pulse;
 wire  [5:0] txt_r, txt_g, txt_b;
-wire        txt_hs, txt_vs, txt_hb, txt_vb;
+wire        txt_hs, txt_vs, txt_hb, txt_vb, txt_fg;
+wire  [9:0] hcount;
+wire  [8:0] vcount;
+
+// graphics layer registers (ports $D2-$D7, see docs/GDC7220.md)
+reg   [3:0] g_color = 4'hF;        // $D2 drawing colour (phase 3)
+reg   [3:0] g_wen = 4'hF;          // $D3 plane write enable (phase 3)
+reg   [3:0] g_pidx = 0;            // $D4 palette index
+reg         g_pphase = 0;          //     palette byte phase
+reg   [3:0] g_pr = 0;              //     red nibble of the entry being written
+reg   [3:0] g_lctl = 4'b0110;      // $D6 layer control: 0 gfx on, 1 text on, 2 text bg transparent, 3 gfx over text
+reg   [1:0] g_rplane = 0;          // $D7 read plane (phase 3)
+reg         g_pal_we = 0;
+reg  [11:0] g_pal_rgb = 0;
+wire [11:0] g_pal_q;
+wire        g_act;
+wire  [3:0] g_idx;
+wire  [5:0] g_r, g_g, g_b;
 
 text80 video (
 	.clk(clk_sys), .pix_ce(pix_ce),
@@ -328,15 +351,24 @@ text80 video (
 	.cursor_pos(cursor), .vctrl(vctrl), .color(status[2:1]), .kgfx(!status[6]),
 	.r(txt_r), .g(txt_g), .b(txt_b), .hs(txt_hs), .vs(txt_vs),
 	.hblank(txt_hb), .vblank(txt_vb),
-	.vblank_pulse(vblank_pulse)
+	.vblank_pulse(vblank_pulse),
+	.fg(txt_fg), .hcount(hcount), .vcount(vcount)
 );
+
+// layer mixing: text and graphics pixels are registered on the same pix_ce edge
+wire show_gfx  = g_lctl[0] && g_act;
+wire text_wins = g_lctl[1] && (txt_fg || (!g_lctl[2] && g_act)) &&
+                 !(g_lctl[3] && show_gfx && g_idx != 4'd0);
+wire [5:0] mix_r = text_wins ? txt_r : show_gfx ? g_r : 6'd0;
+wire [5:0] mix_g = text_wins ? txt_g : show_gfx ? g_g : 6'd0;
+wire [5:0] mix_b = text_wins ? txt_b : show_gfx ? g_b : 6'd0;
 
 // DeMiSTify OSD overlay (the guest has to mix the menu into its own video)
 osd #(.OSD_COLOR(3'd4), .OSD_AUTO_CE(1'b0), .USE_BLANKS(1'b1), .OUT_COLOR_DEPTH(6)) osd (
 	.clk_sys(clk_sys), .ce(pix_ce),
 	.SPI_SCK(SPI_SCK), .SPI_SS3(SPI_SS3), .SPI_DI(SPI_DI),
 	.rotate(2'b00),
-	.R_in(txt_r), .G_in(txt_g), .B_in(txt_b),
+	.R_in(mix_r), .G_in(mix_g), .B_in(mix_b),
 	.HBlank(txt_hb), .VBlank(txt_vb), .HSync(txt_hs), .VSync(txt_vs),
 	.R_out(VGA_R), .G_out(VGA_G), .B_out(VGA_B),
 	.osd_enable()
@@ -344,13 +376,15 @@ osd #(.OSD_COLOR(3'd4), .OSD_AUTO_CE(1'b0), .USE_BLANKS(1'b1), .OUT_COLOR_DEPTH(
 assign VGA_HS = txt_hs;
 assign VGA_VS = txt_vs;
 
-// graphics line fetch (phase 1: load and data-path test only, nothing displayed)
-gfx_fetch gfx_fetch (
-	.clk(clk_sys), .enable(boot_done),
-	.hblank(txt_hb), .vblank_pulse(vblank_pulse), .base(24'hFF0000),
+// graphics layer: line fetch from bank 255, palette
+gfx_video gfx_video (
+	.clk(clk_sys), .reset(reset), .enable(boot_done), .pix_ce(pix_ce),
+	.hc(hcount), .vc(vcount), .base(24'hFF0000),
 	.vid_req(vid_req), .vid_addr(vid_addr), .vid_len(vid_len), .vid_ack(vid_ack),
 	.rd_valid(rd_valid), .rd_cli(rd_cli), .rd_idx(rd_idx), .rd_data(rd_data),
-	.lb_addr(8'd0), .lb_q(),
+	.pal_we(g_pal_we), .pal_idx(g_pidx), .pal_rgb(g_pal_rgb),
+	.pal_ridx(g_pidx), .pal_rq(g_pal_q),
+	.g_act(g_act), .g_idx(g_idx), .g_r(g_r), .g_g(g_g), .g_b(g_b),
 	.frame_sum(gfx_sum), .lines_done(gfx_lines)
 );
 
@@ -493,6 +527,13 @@ always @(*) begin
 		8'hC3: io_q = us_lat[15:8];
 		8'hC4: io_q = {5'd0, fs_over, fs_txing, fs_ready};
 		8'hC5: io_q = fs_rx;
+		8'hD2: io_q = {4'h0, g_color};
+		8'hD3: io_q = {4'h0, g_wen};
+		8'hD4: io_q = {4'h0, g_pidx};
+		8'hD5: io_q = g_pphase ? g_pal_q[7:0] : {4'h0, g_pal_q[11:8]};
+		8'hD6: io_q = {4'h0, g_lctl};
+		8'hD7: io_q = {6'd0, g_rplane};
+		8'hD8: io_q = {7'd0, gw_req};             // temporary word port: bit 0 busy
 		default: io_q = 8'hFF;
 	endcase
 end
@@ -506,6 +547,7 @@ always @(posedge clk_sys) begin
 	io_wr_d <= io_wr;
 	t_we    <= 0;
 	dbuf_we <= 0;
+	g_pal_we <= 0;
 	fs_tx_go  <= 0;
 	fs_clr    <= 0;
 	fs_rd_ack <= 0;
@@ -527,6 +569,9 @@ always @(posedge clk_sys) begin
 		blk_cmd <= 0;
 		led     <= 0;
 		iec_out <= 0;                  // release the IEC bus
+		g_color <= 4'hF; g_wen <= 4'hF; g_pidx <= 0; g_pphase <= 0;
+		g_lctl  <= 4'b0110; g_rplane <= 0;
+		gw_req  <= 0;
 	end else begin
 		// ---- I/O writes (first clock of the cycle)
 		if (io_wr_start) begin
@@ -566,9 +611,29 @@ always @(posedge clk_sys) begin
 				8'hC4: fs_clr <= cpu_do[1];
 				8'hC5: begin fs_tx_byte <= cpu_do; fs_tx_go <= 1; end
 				8'hC6: fs_half <= cpu_do;
+				8'hD2: g_color <= cpu_do[3:0];
+				8'hD3: g_wen <= cpu_do[3:0];
+				8'hD4: begin g_pidx <= cpu_do[3:0]; g_pphase <= 0; end
+				8'hD5: if (!g_pphase) begin
+				           g_pr <= cpu_do[3:0]; g_pphase <= 1;
+				       end else begin
+				           g_pal_rgb <= {g_pr, cpu_do}; g_pal_we <= 1; g_pphase <= 0;
+				       end
+				8'hD6: g_lctl <= cpu_do[3:0];
+				8'hD7: g_rplane <= cpu_do[1:0];
+				8'hD8: gw_ptr[7:0] <= cpu_do;
+				8'hD9: gw_ptr[15:8] <= cpu_do;
+				8'hDA: gw_data[7:0] <= cpu_do;
+				8'hDB: begin gw_data[15:8] <= cpu_do; gw_req <= 1; end
 				default: ;
 			endcase
 		end
+
+		// palette: the index advances after the second byte has been stored
+		if (g_pal_we) g_pidx <= g_pidx + 1'd1;
+
+		// temporary word port: the address advances after each stored word
+		if (gw_req && gw_ack) begin gw_req <= 0; gw_ptr <= gw_ptr + 1'd1; end
 
 		// buffer pointer advances after a write has been stored
 		if (dbuf_we) dptr <= dptr + 1'd1;

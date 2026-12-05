@@ -5,7 +5,7 @@
 //
 //   cpu - one word, read or write with byte enables (Z80 and USB debug bridge)
 //   vid - burst read of 1..8 words in one row (graphics scan-out), highest priority
-//         except that a waiting cpu request is served after each vid burst
+//         except that a waiting cpu or gdc request is served after each vid burst
 //   gdc - burst read or write of 1..8 words in one row (graphics drawing engine)
 //
 // Word address (24 bits): bank = addr[23:22], row = addr[21:9], column = addr[8:0].
@@ -118,8 +118,9 @@ reg  [1:0] p_cli0, p_cli1, p_cli2;
 
 wire [2:0] widx = t[2:0] - 3'd2;          // word number at t = 2..9
 
-// vid has priority, but a waiting cpu request gets every other slot, so the Z80
-// waits at most one 8-word burst (plus a refresh) while a line is fetched
+// vid has priority, but a waiting cpu or gdc request gets every other slot, so the
+// Z80 waits at most one 8-word burst (plus a refresh and a gdc burst) while a line
+// is fetched, and a line fetch (20 bursts) still ends within 600 of its 1600 clocks
 wire       cpu_go = cpu_req && !cpu_ack;
 reg        vid_last = 0;
 wire       last = (widx == o_last);
@@ -172,7 +173,7 @@ always @(posedge clk) begin
 			sd_cmd   <= CMD_REFRESH;
 			ref_take <= 1;
 			state    <= S_REF;
-		end else if (vid_req && !(cpu_go && vid_last)) begin
+		end else if (vid_req && !(vid_last && (cpu_go || gdc_req))) begin
 			sd_cmd <= CMD_ACTIVE; sd_ba <= vid_addr[23:22]; sd_addr <= vid_addr[21:9];
 			o_cli <= 2'd1; o_we <= 0; o_last <= vid_len; o_col <= vid_addr[8:0];
 			vid_ack <= 1; vid_last <= 1;
@@ -184,6 +185,7 @@ always @(posedge clk) begin
 			o_data <= {112'd0, cpu_din}; o_wen <= 8'h01; o_bs <= cpu_bs;
 			state <= S_OP;
 		end else if (gdc_req) begin
+			vid_last <= 0;
 			sd_cmd <= CMD_ACTIVE; sd_ba <= gdc_addr[23:22]; sd_addr <= gdc_addr[21:9];
 			o_cli <= 2'd2; o_we <= gdc_we; o_last <= gdc_len; o_col <= gdc_addr[8:0];
 			o_data <= gdc_din; o_wen <= gdc_wen; o_bs <= 2'b11;
