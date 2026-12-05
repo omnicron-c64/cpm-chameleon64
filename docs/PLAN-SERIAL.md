@@ -1,0 +1,101 @@
+# Plan: serial port over USB, with a PC-side modem (ChamModem)
+
+Goal: CP/M on the Chameleon gets a serial port that terminal, BBS and file-transfer
+programs can use. A PC program on the other end of the Chameleon's USB cable acts as a
+Hayes-style modem: dial out to telnet/raw TCP or SSH hosts, answer incoming TCP
+connections, and keep the USB debug functions (memory dump, CPU samples) available.
+
+Comes before phase 5 of `PLAN-7220-GSX.md`, so the v0.6 release includes it.
+
+## Transport: the Chameleon USB link
+
+The Chameleon's USB port is a HID device (VID 18D8, PID 201D; no driver needed on
+Windows, `hidraw` on Linux). Its protocol (Chameleon_USB.pdf, Beta 9h) has 34-byte
+packets with memory read (90h) and write (92h + 93h data) commands that reach the
+core through `chameleon_usb.vhd`, the same path `chacocmd --dumpmem` uses today.
+
+The serial channel uses two ring buffers inside the core's debug address window
+(`DBG_ADDR[30] = 1`, next to the existing CPU-sample window):
+
+| Debug address | Contents |
+|---|---|
+| 4000_0100h | magic `"SER1"`, version |
+| 4000_0104h | TX ring (CP/M → PC): write index (core), read index (PC writes it) |
+| 4000_0108h | RX ring (PC → CP/M): write index (PC writes it), read index (core) |
+| 4000_010Ch | modem lines: PC → core DCD, RI, CTS, DSR; core → PC DTR, RTS, baud setting |
+| 4000_0200h | TX ring data, 256 bytes |
+| 4000_0300h | RX ring data, 256 bytes |
+
+Reads never remove anything; the PC reads indexes and data, then writes its own index
+back. A repeated or over-long USB read is therefore harmless, and each side writes only
+its own index, so no locking is needed. The PC polls (target every 5–10 ms, faster
+while data is flowing). Expected throughput is a few KB/s each way, enough for
+9600 baud and more; phase 1 measures it.
+
+## Z80 side
+
+- **Ports 00h, 04h, 06h: a Kaypro-style Z80 SIO channel A** (data at 04h, control /
+  status at 06h, baud rate register at 00h). Read register 0 gives RX available,
+  TX empty, DCD and CTS; read register 1 the error bits; write register 5 sets DTR and
+  RTS. Kaypro builds of IMP, MEX, QTERM, Kermit and BYE then work without new overlays.
+  The register subset is checked against Kaypro and Z80 SIO documentation first, and
+  only what those programs use is implemented.
+- **BIOS v1.5:** AUXIN, AUXOUT, AUXIST and AUXOST use the port; the CP/M 3 character
+  device table gets a `SIO` device, so `DEVICE AUX:=SIO`, `PIP` to and from `AUX:` and
+  `DEVICE CONOUT:=CRT,SIO` work.
+- The baud rate written by programs is passed to the PC (shown in the GUI) but does not
+  slow anything down, unless "pace to baud rate" is on in the PC program, for software
+  that relies on real timing.
+
+## PC side: ChamModem (Python 3, Windows and Linux)
+
+- Python 3 with `hidapi` (USB) and Tkinter (GUI, part of standard Python). `paramiko`
+  only for SSH, optional. A headless mode (`chammodem --nogui`) for servers.
+- **Modem emulation (Hayes command set):**
+  - `AT`, `ATZ`, `AT&F`, `ATE0/1`, `ATQ0/1`, `ATV0/1` (word or number result codes),
+    `ATH0/1`, `ATO`, `ATA`, `ATI`, `ATS0=n` (auto-answer after n rings), `ATS2` /
+    `ATS12` (escape `+++` with guard time), `AT&C1` (DCD follows the connection),
+    `AT&D2` (DTR drop hangs up), `A/` (repeat).
+  - `ATDT host[:port]` or `ATDP`: telnet connection (default port 23) with telnet
+    option negotiation handled in the PC program. `ATDT` with a phonebook entry name
+    or number (`ATDT 5551234` → an address from the phonebook).
+  - `ATDS name` or a phonebook entry marked SSH: SSH session to a host (paramiko),
+    with password or key stored in the phonebook, or asked for in the GUI.
+  - Result codes `OK`, `CONNECT 9600` (rate from the port setting), `RING`,
+    `NO CARRIER`, `ERROR`, `BUSY`, `NO ANSWER`.
+- **Incoming:** listens on a TCP port (default 6400, configurable). A caller produces
+  `RING` on the CP/M side; `ATA` or auto-answer connects, so CP/M BBS programs
+  (BYE, RBBS, etc.) can take calls. A second caller gets a busy message.
+- **Direct mode** (no modem): the serial port goes straight to one TCP connection or a
+  local terminal window in the GUI, for file transfer tests.
+- **GUI:** connection state, modem lines (DCD, RI, DTR, RTS), baud, a phonebook
+  editor, listen port, a terminal window that shows (and can type into) the serial
+  stream, and the log.
+- **USB debug panel:** memory dump and write, CPU address samples (the 4000_0000h
+  window), the same things `chacocmd --dumpmem/--readmem/--writemem` do, built into
+  the program. While ChamModem runs, it owns the USB link; a "Release USB" button
+  stops polling so `chacocmd` (and flashing) can use it, and "Attach" resumes.
+  `chacocmd` must not run at the same time, since packets would interleave.
+
+## Phases
+
+| Phase | Work | Check |
+|---|---|---|
+| S1 | Python USB layer: open the HID device, status, memory read/write; replace `chacocmd --dumpmem` for the existing debug window; measure packets per second | dump matches `chacocmd` output, throughput number |
+| S2 | Core: rings in the debug window, SIO channel A subset on ports 00h/04h/06h, `tb/tb_serial.v` | testbench: Z80-side and USB-side traffic both ways, wrap-around, full buffers |
+| S3 | PC: serial bridge (direct mode) to a TCP port, loopback test, throughput | `PIP AUX:` text both ways, bytes per second |
+| S4 | BIOS v1.5: AUX device, device table; `SERTEST.COM` (echo / count test) | SIM build in RunCPM where possible, then hardware |
+| S5 | Modem emulation, telnet, incoming calls, SSH, phonebook | unit tests of the AT parser in Python; dial a public telnet BBS; call in from another PC |
+| S6 | Tkinter GUI with debug panel; Linux check (udev rule for the HID device) | runs on Windows and on the Debian build box |
+| S7 | Docs (USER_GUIDE serial section, `docs/SERIAL.md` port spec), then v0.6 release (phase 5) | |
+
+## Risks
+
+- **USB rate and latency.** The Chameleon's USB micro is a full-speed HID device; if
+  polling gives too little throughput, batch more data per packet or poll faster only
+  while data flows. Measured in S1 before the core work.
+- **Packet layout over HID.** The PDF gives a 34-byte packet; how it sits in a HID
+  report (report ID, padding to 64 bytes) is found out in S1 by sending a status request.
+- **Linux access:** needs a udev rule for 18D8:201D (documented, installer script).
+- **Kaypro SIO details:** programs may poke registers this subset lacks; QTERM, IMP and
+  Kermit are tested in S5, and missing registers are added then.
