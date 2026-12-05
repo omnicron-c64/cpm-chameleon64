@@ -67,5 +67,5 @@ driver so GSX programs draw in colour. Target: core v0.6.
 ## Status
 | Phase | State |
 |---|---|
-| 0 | spec drafted (`docs/GDC7220.md`); GSX-80 source and GSXTEST to download |
+| 0 | done: `docs/GDC7220.md`; GSX-80 source and GSXTEST in `/root/gsx` on the build host |
 | 1–5 | not started |
