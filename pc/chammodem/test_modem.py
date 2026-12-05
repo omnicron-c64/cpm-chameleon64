@@ -272,5 +272,32 @@ class ModemTest(unittest.TestCase):
         self.assertFalse(self.link.ri)
 
 
+class FakeChan:
+    def __init__(self, parts):
+        self.parts = list(parts)
+        self.eof_received = self.closed = False
+
+    def settimeout(self, t):
+        pass
+
+    def recv_ready(self):
+        return bool(self.parts)
+
+    def recv(self, n):
+        return self.parts.pop(0)
+
+
+class SSHFilterTest(unittest.TestCase):
+    def test_bracketed_paste_removed(self):
+        from sshconn import SSHConn
+        parts = [b"a\x1b[?20", b"04hb\x1b", b"[?2004l", b"c\x1b[Kd\x1b"]
+        c = SSHConn(None, FakeChan(parts))
+        out = b""
+        while c.chan.recv_ready():
+            out += c.recv() or b""
+        self.assertEqual(out, b"abc\x1b[Kd")
+        self.assertEqual(c.held, b"\x1b")
+
+
 if __name__ == "__main__":
     unittest.main()

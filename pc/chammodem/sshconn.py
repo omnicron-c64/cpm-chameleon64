@@ -15,20 +15,37 @@ KNOWN_HOSTS = os.path.join(os.path.expanduser("~"), ".chammodem_known_hosts")
 class SSHConn:
     """A paramiko shell channel behind the bridge's connection interface."""
 
+    # bash's readline turns bracketed paste on for every terminal type but "dumb";
+    # CP/M terminals would show these as text, so they are taken out.
+    DROP = (b"\x1b[?2004h", b"\x1b[?2004l")
+
     def __init__(self, client, chan):
         self.client = client
         self.chan = chan
+        self.held = b""
         chan.settimeout(0.0)
 
     def readable(self):
         c = self.chan
         return c.recv_ready() or c.eof_received or c.closed
 
+    def _filter(self, data):
+        data = self.held + data
+        for seq in self.DROP:
+            data = data.replace(seq, b"")
+        # keep back a tail that could be the start of a sequence split across reads
+        self.held = b""
+        i = data.rfind(b"\x1b")
+        if i >= 0 and len(data) - i < len(self.DROP[0]) and \
+                any(s.startswith(data[i:]) for s in self.DROP):
+            data, self.held = data[:i], data[i:]
+        return data
+
     def recv(self):
         c = self.chan
         if c.recv_ready():
             try:
-                return c.recv(4096)
+                return self._filter(c.recv(4096)) or None
             except socket.timeout:
                 return None
         if c.eof_received or c.closed:
@@ -59,7 +76,7 @@ def available():
 
 
 def connect(host, port=22, user=None, password=None, key=None, timeout=15,
-            term="vt100", width=80, height=24, log=print):
+            term="adm31", width=80, height=24, log=print):
     try:
         import paramiko
     except ImportError:

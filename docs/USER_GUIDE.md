@@ -271,11 +271,14 @@ Settings and the phonebook live in `~/.chammodem.json`:
         "unix":     {"host": "myserver", "type": "ssh", "user": "me", "key": "~/.ssh/id_ed25519"},
         "raw":      {"host": "10.0.0.5", "port": 5000, "type": "raw"}
       },
-      "term": "vt100", "columns": 80, "rows": 24
+      "term": "adm31", "columns": 80, "rows": 24
     }
 
-SSH host keys not in the system's `known_hosts` are accepted on the first call and
-kept in `~/.chammodem_known_hosts`; a changed key is refused.
+SSH sessions tell the host the terminal is `adm31` (the console's default
+emulation; `kaypro` suits OSD Terminal = Kaypro; a `"term"` in an entry overrides
+it). bash's bracketed-paste codes (`ESC [?2004h/l`) are taken out, since a CP/M
+screen would show them. SSH host keys not in the system's `known_hosts` are accepted
+on the first call and kept in `~/.chammodem_known_hosts`; a changed key is refused.
 
 ## Clock (core v0.6p6 and later)
 

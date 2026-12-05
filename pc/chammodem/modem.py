@@ -257,7 +257,7 @@ class Modem:
                         host, port, entry.get("user"), entry.get("password"),
                         entry.get("key") and os.path.expanduser(entry["key"]),
                         timeout=timeout,
-                        term=entry.get("term", self.cfg.get("term", "vt100")),
+                        term=entry.get("term", self.cfg.get("term", "adm31")),
                         width=self.cfg.get("columns", 80), height=self.cfg.get("rows", 24),
                         log=self.log)
                 else:
