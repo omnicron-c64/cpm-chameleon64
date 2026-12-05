@@ -1522,11 +1522,23 @@ conost:	ld	a,0FFh
 	ret
 
 ; ------------------------------------------------------------ console input
-; CONST: A = 0FFh if a character is waiting
+; CONST: A = 0FFh if a character is waiting.  Must be cheap: programs (games
+; in particular) poll it constantly, some for timing.  The PS/2 queue is one
+; port read; the C64 matrix is scanned at most once per 70 Hz tick.
 const:	ld	a,(kbuff)
 	or	a
 	jr	nz,cs_yes
-	push	bc
+	in	a,(KSTAT)		; PS/2 event waiting?
+	rrca
+	jr	c,cs1
+	in	a,(TICK)		; matrix already scanned this tick?
+	push	hl
+	ld	hl,ktick
+	cp	(hl)
+	ld	(hl),a
+	pop	hl
+	jr	z,cs_no
+cs1:	push	bc
 	push	de
 	push	hl
 	call	kpoll
@@ -2322,7 +2334,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.5 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.6 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_nomfm: defb	0Dh,0Ah,"BIOS: unknown MFM disk format",0Dh,0Ah,0
 s_mfmq:	defb	0Dh,0Ah,"MFM disk - format?",0
 s_mfmq2: defb	"  (RETURN = 1) ",0
@@ -2388,6 +2400,7 @@ kbuff:	defb	0
 klast:	defb	0FFh
 ktime:	defb	0
 kdelay:	defb	35
+ktick:	defb	0			; TICK value of the last matrix scan
 kprev:	defs	8,0FFh
 kcur:	defs	8,0FFh
 ; 1571 / IEC
