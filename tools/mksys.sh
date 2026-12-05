@@ -37,13 +37,21 @@ echo "BDOS: $BD"
 # the per-drive buffer questions (that count varies, e.g. with a trimmed memory
 # segment); each drive then asks directory buffers, data buffers, outside common.
 ( cd $R && { printf 'GENCPM\r'; for i in $(seq 1 120); do printf '\r'; done; } | timeout 20 ./RunCPM > gen0.out 2>&1 || true )
-pre=$(tr -d '\r' < $R/gen0.out | awk '/Number of directory buffers/ {exit} {n += gsub(/\? /, "")} END {print n}')
+# replay the default run's prompts: Y for "outside of Common", Enter for the rest
+python3 - $R/gen0.out > $R/answers <<'PY'
+import re, sys
+t = open(sys.argv[1], 'rb').read().decode('latin-1').replace('\r', '')
+out = []
+for m in re.finditer(r'\? ', t):
+    line = t[t.rfind('\n', 0, m.start()) + 1:m.start()]
+    out.append('Y' if 'outside of Common' in line else '')
+sys.stdout.write(''.join(a + '\r' for a in out) + '\r' * 40)
+PY
+want=$(tr -d '\r' < $R/gen0.out | grep -a -c 'outside of Common')
 rm -f $R/A/0/CPM3.SYS $R/A/0/GENCPM.DAT
-( cd $R && { printf 'GENCPM\r'; for i in $(seq 1 $pre); do printf '\r'; done
-             for d in 1 2 3 4 5 6; do printf '\r\rY\r'; done
-             for i in $(seq 1 60); do printf '\r'; done; } | timeout 20 ./RunCPM > gen.out 2>&1 || true )
+( cd $R && { printf 'GENCPM\r'; cat answers; } | timeout 20 ./RunCPM > gen.out 2>&1 || true )
 n=$(tr -d '\r' < $R/gen.out | grep -a -c 'outside of Common (N) ? Y')
-if [ "$n" != 6 ]; then echo "GENCPM dialogue changed: $n of 6 buffer answers taken (pre $pre)"; exit 1; fi
+if [ "$n" != "$want" ] || [ "$n" = 0 ]; then echo "GENCPM dialogue changed: $n of $want buffer answers taken"; exit 1; fi
 grep -a -E 'SPR  |GENERATION DONE|ERROR' $R/gen.out | tr -d '\r' | sed 's/^/  /'
 cp $R/A/0/CPM3.SYS $OUT/CPM3.SYS
 ls -l $OUT/CPM3.SYS

@@ -76,7 +76,7 @@ localparam [8*CONF_LEN-1:0] CONF_STR = {
 	"O6,Chars 80-FF,Kaypro graphics,Latin-1;",
 	"O7,Terminal,ADM-31 (C128),Kaypro;",
 	"T0,Reset;",
-	"V,v0.3"
+	"V,v0.4"
 };
 
 wire [63:0] status;
@@ -186,7 +186,7 @@ T80s #(.Mode(0), .T2Write(1), .IOWait(1)) cpu (
 
 // ------------------------------------------------------------------ memory map
 reg        rom_en = 1;
-reg  [3:0] bank = 0;
+reg  [7:0] bank = 0;                    // 256 x 64 KB = the whole 32 MB SDRAM (banks 16+: RAM disk)
 reg  [7:0] bootrom [0:8191];            // 8 KB boot ROM overlay at $0000-$1FFF
 initial $readmemh("rtl/bootrom.hex", bootrom);
 reg  [7:0] rom_q;
@@ -195,7 +195,7 @@ always @(posedge clk_sys) rom_q <= bootrom[A[12:0]];
 wire       mem_rd  = !mreq_n && !rd_n && rfsh_n;
 wire       mem_wr  = !mreq_n && !wr_n;
 wire       rom_sel = rom_en && (A[15:13] == 3'b000);
-wire [3:0] mbank   = (A[15:14] == 2'b11) ? 4'd0 : bank;
+wire [7:0] mbank   = (A[15:14] == 2'b11) ? 8'd0 : bank;
 
 // ------------------------------------------------------------------ SDRAM
 // One Z80 byte per 16-bit word (low byte). Word address {bank, A}.
@@ -243,7 +243,7 @@ always @(posedge clk_sys) begin
 				// SDRAM init: the controller needs a stream of cycles to run its mode setup
 				if (ref_timer[3:0] == 0) begin ram_ref <= 1; owner <= 2'd2; busy <= 1; rcnt <= 0; end
 			end else if (cpu_mem_req) begin
-				ram_addr <= {4'h0, mbank, A};
+				ram_addr <= {mbank, A};
 				ram_din  <= cpu_do;
 				ram_we   <= mem_wr;
 				ram_ce   <= 1; owner <= 2'd0; busy <= 1; rcnt <= 0;
@@ -274,7 +274,7 @@ always @(posedge clk_sys) begin
 		case (DBG_ADDR[3:0])
 			4'h0: dbg_rd <= A[7:0];
 			4'h1: dbg_rd <= A[15:8];
-			4'h2: dbg_rd <= {rom_en, 3'b0, bank};
+			4'h2: dbg_rd <= bank;
 			4'h3: dbg_rd <= {reset, served, busy, m1_n, mreq_n, iorq_n, rd_n, wr_n};
 			4'h4: dbg_rd <= last_out_port;
 			4'h5: dbg_rd <= last_out_data;
@@ -463,7 +463,7 @@ always @(*) begin
 		       io_q = C64_KEYS[A[2:0]*8 +: 8];
 		8'h93: io_q = joystick_0[7:0] | joystick_1[7:0];	// both ports merged
 		8'h94: io_q = status[7:0];			// OSD options (bits 4..3 joystick keys, 5 fire)
-		8'hA1: io_q = {4'h0, bank};
+		8'hA1: io_q = bank;
 		8'hA2: io_q = tick;
 		8'hB5: io_q = {mounted, 2'b00, derr, dbusy};
 		8'hB7: io_q = dbuf_q;
@@ -529,7 +529,7 @@ always @(posedge clk_sys) begin
 				8'h8A: begin blk_cmd <= cpu_do[1:0]; blk_phase <= 0; end
 				8'h8B: blk_fill <= cpu_do;
 				8'hA0: rom_en <= !cpu_do[0];
-				8'hA1: bank <= cpu_do[3:0];
+				8'hA1: bank <= cpu_do;
 				8'hB0: dsel <= cpu_do[1:0];
 				8'hB1: sd_lba[7:0] <= cpu_do;
 				8'hB2: sd_lba[15:8] <= cpu_do;

@@ -93,6 +93,7 @@ boot:	di
 	ld	(curbnk),a
 	out	(BANKP),a
 	call	busfree
+	call	raminit			; M: RAM disk (before anything uses bank 1+)
 	call	coninit
 	ld	hl,signon
 	call	puts
@@ -224,6 +225,8 @@ mvx3:	ld	a,(curbnk)
 ; ------------------------------------------------------------ disks
 seldsk:	ld	hl,0
 	ld	a,c
+	cp	12			; M: = RAM disk
+	jp	z,selram
 	cp	6
 	ret	nc
 	cp	4
@@ -311,6 +314,8 @@ dc1:	in	a,(DCMD)
 	ret
 
 read:	ld	a,(curdsk)
+	cp	12
+	jp	z,ramrd
 	cp	4
 	jp	nc,f71rd
 	call	imgt			; foreign image format?
@@ -336,6 +341,8 @@ rd1:	call	setlba
 	ret
 
 write:	ld	a,(curdsk)
+	cp	12
+	jp	z,ramwr
 	cp	4
 	jp	nc,f71wr
 	call	imgt
@@ -376,7 +383,109 @@ drvtbl:	ld	hl,dtbl			; GENCPM reads this LD HL,nnnn
 	ret
 
 dtbl:	defw	dph0,dph1,dph2,dph3,dph4,dph5
-	defw	0,0,0,0,0,0,0,0,0,0
+	defw	0,0,0,0,0,0,dphm,0,0,0
+
+; ---- M: RAM disk in SDRAM banks RDB0+1..255 (core v0.4: 8-bit bank
+; register; bank RDB0 holds the "formatted" signature).  CP/M track t is
+; bank RDB0+t (t = 1..239, OFF 1), 128-byte records 0..383 at 0000-BFFF.
+; 4 KB blocks, 512 directory entries, about 11 MB; permanent (no checksums).
+RDB0:	equ	16
+dphm:	defw	0
+	defb	0,0,0,0,0,0,0,0,0,0
+	defw	dpbm,0FFFEh,0FFFEh,0FFFEh,0FFFFh,0FFFEh
+	defb	0
+dpbm:	defw	384			; 48 KB per track
+	defb	5,31,1			; 4 KB blocks, EXM 1 (DSM > 255)
+	defw	2867,511		; 239 * 12 blocks, 512 entries
+	defb	0F0h,0			; directory: 4 blocks
+	defw	8000h,1			; permanent drive, one reserved track
+	defb	0,0			; 128-byte physical records
+
+selram:	ld	hl,0
+	ld	a,(ramok)
+	or	a
+	ret	z			; core without 8-bit banks: no M:
+	ld	a,12
+	ld	(curdsk),a
+	ld	hl,dphm
+	ret
+
+; READ / WRITE a 128-byte record: bank RDB0 + track, address sector * 128
+ramrd:	xor	a
+	jr	ramio
+ramwr:	ld	a,2
+ramio:	push	af
+	ld	a,(curtrk)
+	add	a,RDB0
+	ld	b,a			; RAM disk bank
+	ld	hl,(cursec)		; HL = sector (0..383) * 128
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	pop	af
+	or	a
+	jr	nz,rm1
+	ld	a,b			; read: RAM disk -> DMA
+	ld	(xsb),a
+	ld	a,(dmabnk)
+	ld	(xdb),a
+	ld	de,(dmaadr)
+	jr	rm2
+rm1:	ld	a,(dmabnk)		; write: DMA -> RAM disk
+	ld	(xsb),a
+	ld	a,b
+	ld	(xdb),a
+	ex	de,hl
+	ld	hl,(dmaadr)
+rm2:	ld	bc,128
+	call	bxcopy
+	ld	a,(curbnk)
+	out	(BANKP),a
+	xor	a
+	ret
+
+; cold boot: is the 8-bit bank register there?  If so, format M: unless it
+; already carries the signature (the RAM survives a core reset)
+raminit: xor	a
+	ld	(ramok),a
+	ld	a,RDB0
+	out	(BANKP),a
+	in	a,(BANKP)
+	cp	RDB0
+	jr	nz,ri9			; 4-bit core: bank 16 would alias bank 0
+	ld	a,1
+	ld	(ramok),a
+	ld	hl,0			; signature at bank RDB0 address 0
+	ld	de,ramsig
+	ld	b,12
+ri1:	ld	a,(de)
+	cp	(hl)
+	jr	nz,ri2
+	inc	hl
+	inc	de
+	djnz	ri1
+	jr	ri9			; formatted: keep the files
+ri2:	ld	a,RDB0+1		; clear the directory (16 KB of track 1)
+	out	(BANKP),a
+	ld	hl,0
+	ld	de,1
+	ld	bc,4000h-1
+	ld	(hl),0E5h
+	ldir
+	ld	a,RDB0
+	out	(BANKP),a
+	ld	hl,ramsig
+	ld	de,0
+	ld	bc,12
+	ldir
+ri9:	xor	a
+	out	(BANKP),a
+	ret
+ramsig:	defb	"CHAMRAMDSK01"
 
 ; DPH: XLT, 9 scratch bytes, MF, DPB, CSV, ALV, DIRBCB, DTABCB, HASH, HBANK
 ; 0FFFEh asks GENCPM to allocate the buffer.
@@ -1685,7 +1794,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.9 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.0 (banked; ZPM3; M: RAM disk; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -1763,6 +1872,7 @@ jdelay:	defb	35
 kprev:	defs	8,0FFh
 kcur:	defs	8,0FFh
 savsp:	defw	0			; caller's stack (bnkcall)
+ramok:	defb	0			; M: available (core has 8-bit banks)
 bcfn:	defw	0
 xsb:	defb	0			; bxcopy source / destination bank
 xdb:	defb	0
