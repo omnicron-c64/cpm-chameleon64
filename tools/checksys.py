@@ -9,7 +9,7 @@ print(f"resident top {rtop:02X}00 len {rlen:02X} pages, banked top {btop:02X}00 
 # rebuild the resident memory image as CPMLDR would (records stored top-down)
 mem = bytearray(0x10000)
 p = 256
-dest = rtop * 256
+dest = (rtop or 0x100) * 256        # top page 00 = 10000h, as the loaders wrap
 for _ in range(rlen * 2):
     dest -= 128
     mem[dest:dest + 128] = d[p:p + 128]
