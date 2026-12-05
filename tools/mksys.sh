@@ -10,7 +10,16 @@ OUT=$C/disk
 mkdir -p $OUT
 
 python3 $C/tools/reglint.py $C/bios/bios3.asm $C/util/*.asm
-python3 $C/tools/mkspr.py $C/bios/bios3.asm $OUT/BNKBIOS3.SPR --common
+# splice the generated MFM format table (tools/mkmfm.py) into the BIOS
+python3 $C/tools/mkmfm.py > $OUT/mfmtab.inc
+python3 - $C/bios/bios3.asm $OUT/mfmtab.inc $OUT/bios3_gen.asm <<'PY'
+import sys
+src, tab, out = sys.argv[1:4]
+s = open(src).read()
+assert ';@MFMTAB@' in s
+open(out, 'w').write(s.replace(';@MFMTAB@', open(tab).read()))
+PY
+python3 $C/tools/mkspr.py $OUT/bios3_gen.asm $OUT/BNKBIOS3.SPR --common
 
 # GENCPM under RunCPM: every answer is the default (see tools/gencpm_probe.sh for the dialogue)
 rm -rf $R; mkdir -p $R/A/0

@@ -424,6 +424,7 @@ dpbss:	defw	8
 	defw	16,0
 	defb	3,7
 
+;@MFMTAB@
 fdevt:	defb	8,9			; IEC device of E:, F:
 ftypt:	defb	0,0			; format logged in: 0 none, 1 GCR (1571), 2 1581
 
@@ -512,19 +513,56 @@ sel71:	ld	(curdsk),a
 	jr	nz,sel72
 	ld	(savsp),sp
 	ld	sp,fstack
+	push	ix
 	call	f71log
+	pop	ix
 	ld	sp,(savsp)
 	ld	hl,0
 	ret	c
-sel72:	ld	hl,ftypt
+sel72:	ld	hl,ftypt		; this drive's format
 	call	fidxhl
 	ld	a,(hl)
 	ld	(ftype),a
+	ld	a,(fidx)		; and its MFM table entry
+	add	a,a
+	ld	hl,fmentt
+	add	a,l
+	ld	l,a
+	jr	nc,sel73
+	inc	h
+sel73:	ld	a,(hl)
+	inc	hl
+	ld	h,(hl)
+	ld	l,a
+	ld	(fment),hl
+	call	setsize
 	ld	hl,dph4
 	ld	a,(fidx)
 	or	a
 	ret	z
 	ld	hl,dph5
+	ret
+
+; (fsize) = bytes per CP/M physical sector: 1 KB for GCR and 1581, the
+; sector size for MFM formats
+setsize: ld	hl,1024
+	ld	a,(ftype)
+	cp	3
+	jr	nz,ss1
+	ld	hl,(fment)
+	inc	hl
+	ld	a,(hl)			; info byte: size code in bits 5..4
+	rrca
+	rrca
+	rrca
+	rrca
+	and	3
+	ld	b,a
+	ld	hl,128
+	jr	z,ss1
+ss0:	add	hl,hl
+	djnz	ss0
+ss1:	ld	(fsize),hl
 	ret
 
 ; HL += (fidx)
@@ -544,17 +582,17 @@ f71log:	call	busfree
 	ld	(hl),0
 	call	finq
 	ret	c
-	ld	a,(fstat)
+	ld	a,(fstat)		; bit 7: non-Commodore (MFM) disk
+	rlca
+	jp	c,mfmlog
+	ld	a,(fstat)		; 512-byte sectors: 1581
 	and	30h
 	cp	20h
 	jr	nz,fl2
 	ld	hl,dpb81
 	ld	a,2
 	jr	flset
-fl2:	ld	a,(fstat)		; MFM (non-Commodore) disks: not yet
-	rlca
-	jr	c,fl9
-	ld	a,1
+fl2:	ld	a,1
 	ld	(ftrk),a
 	xor	a
 	ld	(fsec),a
@@ -600,6 +638,7 @@ flset:	push	hl
 fl4:	pop	hl
 	ld	bc,17
 	ldir
+	call	setsize
 	or	a
 	ret
 fl9:	scf
@@ -612,6 +651,7 @@ f71wr:	ld	a,2
 f71io:	ld	(fop),a
 	ld	(savsp),sp
 	ld	sp,fstack
+	push	ix
 	ld	hl,(dmaadr)
 	ld	(fdma),hl
 	ld	a,(fop)
@@ -620,6 +660,8 @@ f71io:	ld	(fop),a
 	ld	hl,f71buf
 	ld	(fbp),hl
 	ld	a,(ftype)
+	cp	3
+	jp	z,iomfm
 	cp	2
 	jr	z,io81
 	; GCR: four 256-byte sectors, each placed by the zone map
@@ -674,7 +716,341 @@ fidone:	ld	a,(fop)
 	or	a
 	call	z,todma			; read: f71buf -> DMA
 	xor	a
-fiex:	ld	sp,(savsp)
+fiex:	pop	ix
+	ld	sp,(savsp)
+	ret
+
+; MFM (cxdisk set$up$MFM): CP/M track t, physical sector s; B = sectors per
+; side.  Type 1: cylinder t/2, odd t = side 1 (s += B);  Type 2: t >= 40 is
+; side 1, cylinder 79-t;  then s >= B is side 1 (s -= B unless numbering
+; continues, C1).  Sector = s + first sector number; side 1 = burst side bit.
+iomfm:	ld	hl,(fment)
+	inc	hl
+	ld	a,(hl)
+	ld	(finfo),a
+	inc	hl
+	ld	a,(hl)
+	ld	(fsb),a
+	xor	a
+	ld	(fside),a
+	ld	a,(cursec)
+	ld	c,a			; C = sector
+	ld	a,(finfo)
+	and	0Eh
+	ld	b,a			; B = type
+	ld	a,(curtrk)		; A = track
+	dec	b
+	dec	b
+	jr	nz,im2
+	srl	a			; type 1
+	jr	nc,im3
+	ld	b,a
+	ld	a,(fsb)
+	add	a,c
+	ld	c,a
+	ld	a,b
+	jr	im3
+im2:	dec	b
+	dec	b
+	jr	nz,im3
+	cp	40			; type 2
+	jr	c,im3
+	ld	b,a
+	ld	a,79
+	sub	b
+	ld	b,a
+	ld	a,10h
+	ld	(fside),a
+	ld	a,b
+im3:	ld	(ftrk),a
+	ld	a,(fsb)
+	ld	b,a
+	ld	a,c
+	cp	b
+	jr	c,im4
+	ld	a,10h			; second half of the track: side 1
+	ld	(fside),a
+	ld	a,(finfo)
+	bit	6,a
+	ld	a,c
+	jr	nz,im4			; C1: numbering continues on side 1
+	sub	b
+im4:	ld	c,a
+	ld	a,(finfo)
+	and	1			; first sector number 0 / 1
+	add	a,c
+	ld	(fsec),a
+	ld	a,1
+	ld	(fns),a
+	ld	a,(fsize+1)		; 256-byte pages per sector
+	or	a
+	jr	nz,im5
+	inc	a
+im5:	ld	(fpg),a
+	call	fxfer
+	or	a
+	jp	nz,fiex
+	jp	fidone
+
+; Login of an MFM disk (cxdisk MFM$type).  Build the C128 match key from the
+; Inquire status (sector size of track 0/1) and a Query Disk Format of track
+; 4 (sector size, sectors per track, first sector number) and look it up in
+; the format table.  Several matches: query side 1 to tell single from
+; double sided formats, then ask the user.
+mfmlog:	ld	a,(fstat)
+	and	30h
+	add	a,a
+	ld	(fkey0),a		; track 0 sector size << 1
+	xor	a
+	call	fquery
+	ld	a,(fkey0)
+	ld	c,60h			; query failed: sector size only
+	jr	c,ml3
+	ld	a,(fqbuf)		; track 4 status: sector size
+	and	30h
+	add	a,a
+	ld	b,a
+	ld	a,(fkey0)
+	cp	b
+	ld	c,7Fh
+	jr	z,ml1
+	ld	a,80h			; track 0 differs from track 4
+	add	a,b
+	ld	b,a
+	ld	c,0FFh
+ml1:	ld	a,(fqbuf+1)		; sectors per track
+	sub	4
+	add	a,a
+	add	a,b
+	ld	b,a
+	ld	a,(fqbuf+3)		; first sector number
+	add	a,b
+ml3:	and	c
+	ld	(fkey),a
+	ld	a,c
+	ld	(fmask),a
+	xor	a
+	ld	(fncand),a
+	ld	hl,mfmtab
+	ld	de,fcand
+	ld	b,MFMN
+ml4:	ld	a,(fmask)
+	and	(hl)
+	push	hl
+	ld	hl,fkey
+	cp	(hl)
+	pop	hl
+	jr	nz,ml5
+	ld	a,l
+	ld	(de),a
+	inc	de
+	ld	a,h
+	ld	(de),a
+	inc	de
+	ld	a,(fncand)
+	inc	a
+	ld	(fncand),a
+ml5:	push	de
+	ld	de,31
+	add	hl,de
+	pop	de
+	djnz	ml4
+	ld	a,(fncand)
+	or	a
+	jr	z,mlnone
+	dec	a
+	jr	z,mlone
+	call	mlside
+	ld	a,(fncand)
+	dec	a
+	jr	z,mlone
+	call	mlask
+	jr	mlset
+mlone:	ld	hl,(fcand)
+mlset:	ld	(fment),hl
+	ex	de,hl
+	ld	a,(fidx)
+	add	a,a
+	ld	hl,fmentt
+	add	a,l
+	ld	l,a
+	jr	nc,ml6
+	inc	h
+ml6:	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	ld	hl,4			; DPB
+	add	hl,de
+	ld	a,3
+	jp	flset
+mlnone:	ld	hl,s_nomfm
+	call	puts
+	scf
+	ret
+
+; keep only the candidates whose sidedness matches the disk (side 1 present?)
+mlside:	ld	a,10h
+	call	fquery
+	ld	a,0
+	jr	c,mls0
+	inc	a
+mls0:	ld	(fwant),a
+	ld	hl,fcand
+	ld	de,fcand2
+	ld	a,(fncand)
+	ld	b,a
+	ld	c,0
+mls1:	push	bc
+	ld	c,(hl)
+	inc	hl
+	ld	b,(hl)
+	inc	hl
+	push	hl
+	ld	h,b
+	ld	l,c
+	inc	hl
+	inc	hl
+	inc	hl
+	ld	a,(fwant)
+	cp	(hl)
+	pop	hl
+	jr	nz,mls2
+	ld	a,c
+	ld	(de),a
+	inc	de
+	ld	a,b
+	ld	(de),a
+	inc	de
+	pop	bc
+	inc	c
+	push	bc
+mls2:	pop	bc
+	djnz	mls1
+	ld	a,c
+	or	a
+	ret	z			; none left: keep the whole list
+	ld	(fncand),a
+	add	a,a
+	ld	c,a
+	ld	b,0
+	ld	hl,fcand2
+	ld	de,fcand
+	ldir
+	ret
+
+; ask which format: 1..n, RETURN = the first.  HL = table entry
+mlask:	ld	hl,s_mfmq
+	call	puts
+	ld	hl,fcand
+	ld	a,(fncand)
+	ld	b,a
+	ld	c,'1'
+mq1:	push	bc
+	push	hl
+	ld	a,' '
+	call	term
+	pop	hl
+	pop	bc
+	push	bc
+	push	hl
+	ld	a,c
+	call	term
+	ld	a,'='
+	call	term
+	pop	hl
+	push	hl
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	ld	hl,21			; name
+	add	hl,de
+	ld	b,10
+mq2:	push	bc
+	push	hl
+	ld	a,(hl)
+	call	term
+	pop	hl
+	pop	bc
+	inc	hl
+	djnz	mq2
+	pop	hl
+	inc	hl
+	inc	hl
+	pop	bc
+	inc	c
+	djnz	mq1
+	ld	hl,s_mfmq2
+	call	puts
+mq3:	call	conin
+	cp	0Dh
+	ld	b,0
+	jr	z,mq4
+	sub	'1'
+	jr	c,mq3
+	ld	b,a
+	ld	a,(fncand)
+	dec	a
+	cp	b
+	jr	c,mq3
+mq4:	ld	a,b
+	add	a,'1'
+	call	term
+	ld	hl,s_crlf2
+	call	puts
+	ld	a,b
+	add	a,a
+	ld	hl,fcand
+	add	a,l
+	ld	l,a
+	jr	nc,mq5
+	inc	h
+mq5:	ld	a,(hl)
+	inc	hl
+	ld	h,(hl)
+	ld	l,a
+	ret
+
+; Query Disk Format of track 4, A = side bit (0 / 10h): status, offset
+; track status, then sectors per track, track, first sector, last sector,
+; interleave in fqbuf.  CY = failed or not an MFM disk.
+fquery:	or	8Ah
+	ld	(bbuf+2),a
+	ld	a,'U'
+	ld	(bbuf),a
+	ld	a,'0'
+	ld	(bbuf+1),a
+	ld	a,4
+	ld	(bbuf+3),a
+	ld	hl,bbuf
+	ld	b,4
+	call	bsend
+	ret	c
+	call	ctog
+	call	fsget
+	jr	c,fq9
+	bit	7,a			; not MFM: nothing follows
+	jr	z,fq9
+	and	0Eh
+	jr	nz,fq9
+	call	ctog
+	call	fsget
+	jr	c,fq9
+	ld	(fqbuf),a
+	and	0Eh
+	jr	nz,fq9
+	ld	hl,fqbuf+1
+	ld	b,5
+fq1:	call	ctog
+	call	fsget
+	jr	c,fq9
+	ld	(hl),a
+	inc	hl
+	djnz	fq1
+	call	busfree
+	or	a
+	ret
+fq9:	call	busfree
+	scf
 	ret
 
 ; one burst transfer with retries: A = 0 ok, 1 error, 2 write protected
@@ -696,7 +1072,12 @@ fx3:	or	a
 	ld	a,2
 	ret	z
 fx4:	call	finq			; disk changed (0Bh) or error: inquire, retry
-	ld	hl,ftry
+	ld	a,(ftype)
+	cp	3
+	jr	nz,fx5
+	xor	a			; MFM: query the format again as well
+	call	fquery
+fx5:	ld	hl,ftry
 	dec	(hl)
 	jr	nz,fx1
 	ld	a,1
@@ -707,14 +1088,14 @@ todma:	ld	a,(dmabnk)
 	out	(BANKP),a
 	ld	hl,f71buf
 	ld	de,(fdma)
-	ld	bc,1024
+	ld	bc,(fsize)
 	ldir
 	jr	dmaend
 fromdma: ld	a,(dmabnk)
 	out	(BANKP),a
 	ld	hl,(fdma)
 	ld	de,f71buf
-	ld	bc,1024
+	ld	bc,(fsize)
 	ldir
 dmaend:	ld	a,(curbnk)
 	out	(BANKP),a
@@ -1941,7 +2322,11 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v0.4 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v0.5 (banked; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+s_nomfm: defb	0Dh,0Ah,"BIOS: unknown MFM disk format",0Dh,0Ah,0
+s_mfmq:	defb	0Dh,0Ah,"MFM disk - format?",0
+s_mfmq2: defb	"  (RETURN = 1) ",0
+s_crlf2: defb	0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -2034,8 +2419,21 @@ fnr:	defw	0
 fdma:	defw	0
 s2add:	defb	35			; GCR side 1 = tracks 36..70
 savsp:	defw	0
+fsize:	defw	1024			; bytes per CP/M physical sector
+fment:	defw	0			; MFM format table entry of this drive
+fmentt:	defw	0,0			; ... per drive (E:, F:)
+finfo:	defb	0
+fsb:	defb	0			; MFM sectors per side
+fkey0:	defb	0
+fkey:	defb	0
+fmask:	defb	0
+fwant:	defb	0
+fncand:	defb	0
+fcand:	defs	2*MFMN,0
+fcand2:	defs	2*MFMN,0
+fqbuf:	defs	6,0
 f71buf:	defs	1024,0
-	defs	64,0			; disk I/O stack
+	defs	160,0			; disk I/O stack
 fstack:
 	defs	64,0			; boot stack
 bstack:
