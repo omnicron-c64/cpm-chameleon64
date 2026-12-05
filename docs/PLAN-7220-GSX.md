@@ -64,9 +64,11 @@ driver so GSX programs draw in colour. Target: core v0.6.
 - Our own loader for our own GSX programs: a CP/M 3 RSX that hooks BDOS 115 (attached with
   GENCOM), or a GENGRAF-style leech.
 - Drawing algorithms (Bresenham lines and circles, scan-line polygon fill, clipping) are
-  written for the driver in Z80 assembly. EmuTOS's VDI (GPL) may be used as a reference;
-  before copying any of its code, each file's licence header is checked: the project pages
-  say GPL-2.0, and GPL-2.0-only code cannot be combined with this GPL-3.0 repository.
+  written for the driver in Z80 assembly, porting from EmuTOS's VDI where useful. Its
+  `vdi/` files are "GPL, version 2 or at your option any later version" (checked in
+  `vdi/vdi_line.c`; DRI 1982 / Caldera 1999 / EmuTOS team), so adapted code can go into
+  this GPL-3.0 repository. Ported routines keep the original copyright lines and name the
+  source file.
 
 ### 5. Integration and release
 - `mksys.sh` adds the GSX files when `extern/gsx` exists; docs; core v0.6 + BIOS v1.4.
