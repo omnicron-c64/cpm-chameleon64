@@ -21,7 +21,10 @@ import struct
 import sys
 import time
 
-import hid
+try:
+    import hid
+except ImportError:            # offline tests and --help work without hidapi
+    hid = None
 
 VID, PID = 0x18D8, 0x201D
 
@@ -39,6 +42,8 @@ class Chameleon:
     def open(self):
         if self.dev:
             return
+        if hid is None:
+            raise ChameleonError("the Python package hidapi is missing: pip install hidapi")
         d = hid.device()
         try:
             d.open(VID, PID)
@@ -60,7 +65,7 @@ class Chameleon:
 
     @staticmethod
     def present():
-        return bool(hid.enumerate(VID, PID))
+        return bool(hid and hid.enumerate(VID, PID))
 
     # ----- packets
     def xfer(self, cmd, ctrl=0, data=b""):
