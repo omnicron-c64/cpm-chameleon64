@@ -1220,7 +1220,7 @@ t_e2:	cp	2
 	ld	(escst),a
 	ret
 t_e3:	cp	3
-	jr	nz,t_e3k
+	jp	nz,t_e3k
 	xor	a
 	ld	(escst),a
 	ld	a,c			; column
@@ -1284,7 +1284,12 @@ k_pix:	ld	a,c			; '*' set, ' ' clear
 k_st:	ld	a,b
 	ld	(escst),a
 	ret
-k_line:	ld	a,4			; skip r1 c1 r2 c2
+k_line:	cp	'L'			; ESC L draws, ESC D erases a line
+	ld	a,'*'
+	jr	z,k_ln1
+	ld	a,' '
+k_ln1:	ld	(kpset),a
+	ld	a,4			; then r1 c1 r2 c2
 	ld	(kskip),a
 	ld	a,9
 	ld	(escst),a
@@ -1299,12 +1304,24 @@ t_e3k:	cp	5
 	jp	z,k_pcol
 	cp	9
 	jp	nz,t_e4
-	ld	hl,kskip		; line coordinates
+	ld	a,(kskip)		; line coordinates r1 c1 r2 c2 (+32)
+	neg
+	add	a,4			; index 0..3
+	ld	hl,kline
+	add	a,l
+	ld	l,a
+	jr	nc,kl0
+	inc	h
+kl0:	ld	a,c
+	sub	20h
+	ld	(hl),a
+	ld	hl,kskip
 	dec	(hl)
 	ret	nz
 	xor	a
 	ld	(escst),a
-	ret
+	ld	hl,bline		; draw it (banked BIOS)
+	jp	bnkcall
 k_on:	xor	a
 	ld	(escst),a
 	ld	a,c
@@ -1378,13 +1395,16 @@ k_pcol:	xor	a
 	ld	(escst),a
 	ld	a,c
 	sub	20h
-	cp	160
-	ret	nc
 	ld	b,a			; B = column
 	ld	a,(kprow)
+	ld	c,a			; C = row
+; set / clear ((kpset) '*' / ' ') pixel column B (0..159), row C (0..99)
+kpixel:	ld	a,b
+	cp	160
+	ret	nc
+	ld	a,c
 	cp	100
 	ret	nc
-	ld	c,a			; C = row
 	and	3
 	add	a,a
 	bit	0,b
@@ -1830,7 +1850,7 @@ puts:	ld	a,(hl)
 	jr	puts
 
 ; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v1.1 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.2 (banked; ZPM3; M: RAM disk; sound; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
 
 ; PS/2 scan code set 2 -> ASCII
@@ -1891,6 +1911,7 @@ kskip:	defb	0
 ksrow:	defb	0
 kscol:	defb	0
 kvctrl:	defb	05h			; shadow of VCTRL (cursor on, blinking)
+kline:	defs	4,0			; ESC L / ESC D: r1 c1 r2 c2
 kmods:	defb	0
 kshift:	defb	0
 kbuf:	defb	0
@@ -3024,36 +3045,130 @@ IMGKAY:	equ	1
 IMGGCR:	equ	2
 IMGD81:	equ	3			; C128 CP/M 1581 .d81 (1600 blocks, BAM full)
 
+IMGLIN:	equ	4			; linear raw image (QX-10, C64, Apple, IBM 3740)
+
+; Format codes (SETFMT): 0 auto, 1 native, 2 Kaypro II, 3 Kaypro 4, 4 Epson
+; QX-10, 5 C128 GCR (.d64/.d71), 6 C128 1581 (.d81), 7 C64 CP/M (.d64),
+; 8 Apple II Softcard DOS order (.dsk), 9 Apple ProDOS order (.po),
+; 10 IBM 3740 8" SSSD.  Auto by size: 400 2, 800 3, 341/683 5, 1600 6,
+; 280 8, 500 10, 8 MB and more native; QX-10, C64 CP/M and ProDOS order
+; only by override (they look like Kaypro 4, a plain CBM disk, DOS order).
+FMTMAX:	equ	10
+
 ; login of drive A = (curdsk) 0..3: set imgtypt[d] and the drive's DPB
 bimglog: out	(DSEL),a
+	ld	hl,fovr			; SETFMT override for this slot?
+	call	il_slot
+	ld	a,(hl)
+	or	a
+	jr	nz,il_code
 	in	a,(DSIZE+2)		; size in blocks, bits 23..16
 	or	a
-	jr	nz,il_nat
+	ld	a,1
+	jr	nz,il_code
 	in	a,(DSIZE+1)
 	ld	h,a
 	in	a,(DSIZE)
 	ld	l,a
-	ld	de,400
+	ld	ix,il_sizes		; size -> format code
+il_sz1:	ld	e,(ix+0)
+	ld	d,(ix+1)
+	ld	a,d
+	or	e
+	jr	z,il_sz2
 	call	il_cmp
-	ld	de,mfmtab+5*31+4	; KayPro II DPB (generated table, entry 5)
-	jr	z,il_kay
-	ld	de,800
-	call	il_cmp
-	ld	de,mfmtab+4*31+4	; KayPro IV DPB (entry 4)
-	jr	z,il_kay
-	ld	de,341
-	call	il_cmp
-	jr	z,il_gcr
-	ld	de,683
-	call	il_cmp
-	jr	z,il_gcr
-	ld	de,1600
-	call	il_cmp
-	jp	z,il_d81
-	ld	de,4000h		; smaller than 8 MB and unknown: refuse it
+	ld	a,(ix+2)
+	jr	z,il_code
+	inc	ix
+	inc	ix
+	inc	ix
+	jr	il_sz1
+il_sz2:	ld	de,4000h		; smaller than 8 MB and unknown: refuse it
 	or	a			; rather than write over a foreign image
 	sbc	hl,de
 	jp	c,il_bad
+	ld	a,1
+il_code: ld	(il_fc),a		; remember the format for SETFMT
+	ld	hl,lfmt
+	call	il_slot
+	ld	a,(il_fc)
+	ld	(hl),a
+	cp	FMTMAX+1
+	jp	nc,il_bad
+	dec	a
+	jp	z,il_nat
+	dec	a
+	jr	z,il_k2
+	dec	a
+	jr	z,il_k4
+	dec	a
+	jp	z,il_lin		; 4 QX-10
+	dec	a
+	jp	z,il_gcr
+	dec	a
+	jp	z,il_d81
+	jp	il_lin			; 7..10
+il_k2:	ld	de,mfmtab+5*31+4	; KayPro II DPB (generated table, entry 5)
+	jr	il_kay
+il_k4:	ld	de,mfmtab+4*31+4	; KayPro IV DPB (entry 4)
+	jr	il_kay
+il_sizes: defw	400
+	defb	2
+	defw	800
+	defb	3
+	defw	341
+	defb	5
+	defw	683
+	defb	5
+	defw	1600
+	defb	6
+	defw	280
+	defb	8
+	defw	500
+	defb	10
+	defw	0
+; HL += (curdsk)
+il_slot: ld	a,(curdsk)
+	add	a,l
+	ld	l,a
+	ret	nc
+	inc	h
+	ret
+; linear formats: descriptor = lintab[code - 4]
+il_lin:	ld	a,(il_fc)
+	sub	4
+	cp	3			; codes 4, 7.. 10 -> 0, 3..6
+	jr	c,il_l1
+	sub	2
+il_l1:	ld	l,a			; descriptor = lintab + 7 * index
+	ld	h,0
+	ld	d,h
+	ld	e,l
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	or	a
+	sbc	hl,de
+	ld	de,lintab
+	add	hl,de
+	push	hl			; this drive's descriptor
+	ex	de,hl
+	ld	hl,lindt
+	ld	a,(curdsk)
+	add	a,a
+	add	a,l
+	ld	l,a
+	jr	nc,il_l2
+	inc	h
+il_l2:	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	pop	hl
+	ld	e,(hl)			; its DPB
+	inc	hl
+	ld	d,(hl)
+	ld	a,IMGLIN
+	jp	il_set
 il_nat:	ld	hl,0			; a saved RAM disk is not a drive
 	call	blkrd
 	jr	c,il_n2
@@ -3087,6 +3202,9 @@ il_gcr:	ld	hl,0			; boot sector: block 0, first half
 	ld	a,(blkbuf+255)
 	inc	a
 	ld	de,dpbds		; last byte 0FFh: double sided
+	jr	z,il_g2
+	in	a,(DSIZE+1)		; (a .d71 forced with SETFMT stays DS)
+	cp	683 >> 8
 	jr	z,il_g2
 	ld	de,dpbss
 il_g2:	ld	a,IMGGCR
@@ -3158,6 +3276,8 @@ bimgio:	ld	(fop),a
 	ld	d,0
 	add	hl,de
 	ld	a,(hl)
+	cp	IMGLIN
+	jp	z,idlin
 	cp	IMGD81
 	jp	z,id81
 	cp	IMGKAY
@@ -3343,6 +3463,267 @@ d81x5:	ld	hl,(fbp)
 	xor	a
 	ret
 
+; ---- linear raw images: descriptor = DPB (word), sector size code (0 128,
+; 1 256, 2 512), sectors per track, skew table (word, 0 = none), flags
+; (bit 0: C64 CP/M .d64: GCR track layout, track 18 skipped)
+lintab:	defw	mfmtab+1*31+4		; 0 Epson QX-10 (cpmtools epsqx10)
+	defb	2,20
+	defw	0
+	defb	0
+	defw	dpbc64			; 1 C64 CP/M (cxdisk dpb$c64$cpm)
+	defb	1,17
+	defw	0
+	defb	1
+	defw	dpbapl			; 2 Apple II Softcard, DOS order (apple-do)
+	defb	1,16
+	defw	skado
+	defb	0
+	defw	dpbapl			; 3 ProDOS order (apple-po)
+	defb	1,16
+	defw	skapo
+	defb	0
+	defw	dpbibm			; 4 IBM 3740 8" SSSD (ibm-3740, skew 6)
+	defb	0,26
+	defw	skibm
+	defb	0
+; dpb 256,17,34,1024,64,3
+dpbc64:	defw	34
+	defb	3,7,0
+	defw	130,63
+	defb	0C0h,0
+	defw	16,3
+	defb	1,1
+; dpb 256,16,35,1024,64,3
+dpbapl:	defw	32
+	defb	3,7,0
+	defw	127,63
+	defb	0C0h,0
+	defw	16,3
+	defb	1,1
+; dpb 128,26,77,1024,64,2
+dpbibm:	defw	26
+	defb	3,7,0
+	defw	242,63
+	defb	0C0h,0
+	defw	16,2
+	defb	0,0
+; logical -> physical sector (0-based), from cpmtools skewtab / skew 6
+skado:	defb	0,6,12,3,9,15,14,5,11,2,8,7,13,4,10,1
+skapo:	defb	0,9,3,12,6,15,1,10,4,13,7,8,2,11,5,14
+skibm:	defb	0,6,12,18,24,4,10,16,22,2,8,14,20,1,7,13,19,25,5,11,17,23,3,9,15,21
+
+; READ / WRITE one physical sector of a linear image
+idlin:	ld	hl,lindt		; this drive's descriptor -> IX
+	ld	a,(curdsk)
+	add	a,a
+	add	a,l
+	ld	l,a
+	jr	nc,idl0
+	inc	h
+idl0:	ld	a,(hl)
+	inc	hl
+	ld	h,(hl)
+	ld	l,a
+	push	hl
+	pop	ix
+	ld	hl,128			; sector size
+	ld	b,(ix+2)
+	inc	b
+idl1:	dec	b
+	jr	z,idl2
+	add	hl,hl
+	jr	idl1
+idl2:	ld	(fsize),hl
+	ld	a,(fop)
+	or	a
+	jr	z,idl3
+	ld	de,f71buf
+	call	ig_fromdma
+idl3:	ld	a,(cursec)		; physical sector, through the skew table
+	ld	c,a
+	ld	l,(ix+4)
+	ld	h,(ix+5)
+	ld	a,h
+	or	l
+	jr	z,idl4
+	ld	b,0
+	add	hl,bc
+	ld	c,(hl)
+idl4:	bit	0,(ix+6)
+	jr	z,idl5
+	ld	a,(curtrk)		; C64 CP/M: track (+1 from 18), GCR layout
+	cp	18
+	jr	c,idl4b
+	inc	a
+idl4b:	ld	b,a
+	call	gcrlin			; HL = 256-byte sector index
+	jr	idl6
+idl5:	ld	hl,(curtrk)		; index = track * spt + sector
+	ld	e,(ix+3)
+	ld	d,0
+	call	mul16			; HL = HL * DE
+	ld	b,0
+	add	hl,bc
+idl6:	ld	de,0			; DE = offset within the block
+	ld	a,(ix+2)
+	cp	2
+	jr	z,idl8			; 512: block = index
+	cp	1
+	jr	nz,idl7
+	ld	a,l			; 256: block = index / 2, offset (index & 1) * 256
+	and	1
+	ld	d,a
+	srl	h
+	rr	l
+	jr	idl8
+idl7:	ld	a,l			; 128: block = index / 4, offset (index & 3) * 128
+	and	3
+	srl	a			; bit 1 -> D (256), bit 0 -> E bit 7 (128)
+	ld	d,a
+	jr	nc,idl7b
+	ld	e,80h
+idl7b:	srl	h
+	rr	l
+	srl	h
+	rr	l
+idl8:	ld	(lofs),de
+	push	hl
+	call	blkrd
+	pop	hl
+	jp	c,ig_err
+	ld	de,(lofs)
+	ld	a,(fop)
+	or	a
+	jr	nz,idl9
+	ld	hl,blkbuf		; read: blkbuf + offset -> DMA
+	add	hl,de
+	jp	ig_todma
+idl9:	push	hl			; write: f71buf -> blkbuf + offset, write back
+	ld	hl,blkbuf
+	add	hl,de
+	ex	de,hl
+	ld	hl,f71buf
+	ld	bc,(fsize)
+	ldir
+	pop	hl
+	call	blkwr
+	jp	c,ig_err
+	xor	a
+	ret
+
+; ---- Kaypro ESC L / ESC D: Bresenham line from (kline) r1 c1 to r2 c2 on
+; the 160 x 100 pixel screen, each pixel through kpixel ((kpset) set/clear)
+bline:	ld	a,(kline+1)		; x = column, y = row (16 bit)
+	ld	l,a
+	ld	h,0
+	ld	(lx0),hl
+	ld	a,(kline+0)
+	ld	l,a
+	ld	(ly0),hl
+	ld	a,(kline+3)
+	ld	l,a
+	ld	(lx1),hl
+	ld	a,(kline+2)
+	ld	l,a
+	ld	(ly1),hl
+	ld	hl,(lx1)		; dx = |x1 - x0|, sx = sign
+	ld	de,(lx0)
+	or	a
+	sbc	hl,de
+	ld	de,1
+	bit	7,h
+	jr	z,bl1
+	call	bneg
+	ld	de,0FFFFh
+bl1:	ld	(ldx),hl
+	ld	(lsx),de
+	ld	hl,(ly1)		; dy = -|y1 - y0|, sy = sign
+	ld	de,(ly0)
+	or	a
+	sbc	hl,de
+	ld	de,1
+	bit	7,h
+	jr	z,bl2
+	call	bneg
+	ld	de,0FFFFh
+bl2:	ld	(lsy),de
+	call	bneg
+	ld	(ldy),hl
+	ld	de,(ldx)		; err = dx + dy
+	add	hl,de
+	ld	(lerr),hl
+bl3:	ld	a,(lx0)			; plot
+	ld	b,a
+	ld	a,(ly0)
+	ld	c,a
+	call	kpixel
+	ld	hl,(lx0)		; at the end?
+	ld	de,(lx1)
+	or	a
+	sbc	hl,de
+	jr	nz,bl4
+	ld	hl,(ly0)
+	ld	de,(ly1)
+	or	a
+	sbc	hl,de
+	ret	z
+bl4:	ld	hl,(lerr)		; e2 = 2 * err
+	add	hl,hl
+	ld	(le2),hl
+	ld	de,(ldy)		; e2 >= dy: err += dy, x += sx
+	or	a
+	sbc	hl,de
+	bit	7,h
+	jr	nz,bl5
+	ld	hl,(lerr)
+	add	hl,de
+	ld	(lerr),hl
+	ld	hl,(lx0)
+	ld	de,(lsx)
+	add	hl,de
+	ld	(lx0),hl
+bl5:	ld	hl,(ldx)		; e2 <= dx: err += dx, y += sy
+	ld	de,(le2)
+	or	a
+	sbc	hl,de
+	bit	7,h
+	jr	nz,bl3
+	ld	hl,(lerr)
+	ld	de,(ldx)
+	add	hl,de
+	ld	(lerr),hl
+	ld	hl,(ly0)
+	ld	de,(lsy)
+	add	hl,de
+	ld	(ly0),hl
+	jr	bl3
+; HL = -HL
+bneg:	ld	a,h
+	cpl
+	ld	h,a
+	ld	a,l
+	cpl
+	ld	l,a
+	inc	hl
+	ret
+
+; HL = HL * DE (16 bit)
+mul16:	push	bc
+	ld	b,h
+	ld	c,l
+	ld	hl,0
+	ld	a,16
+mu1:	add	hl,hl
+	ex	de,hl
+	add	hl,hl
+	ex	de,hl
+	jr	nc,mu2
+	add	hl,bc
+mu2:	dec	a
+	jr	nz,mu1
+	pop	bc
+	ret
+
 ; HL = linear 256-byte sector index of track B (1..70), sector C in a
 ; .d64/.d71 image (side 2 = tracks 36..70 after the 683 sectors of side 1)
 gcrlin:	ld	hl,0
@@ -3430,7 +3811,11 @@ bd1:	in	a,(DCMD)
 RIMGB:	equ	1 + 2868 * 8		; image size needed, in 512-byte blocks
 
 ; A = function (1 save, 2 load, 3 find), E = slot
-bramfn:	cp	3
+bramfn:	cp	4
+	jp	z,rsetf
+	cp	5
+	jp	z,rgetf
+	cp	3
 	jp	z,rfind
 	ld	(rfn),a
 	ld	a,(ramok)
@@ -3574,6 +3959,40 @@ rl4:	ld	hl,(rblk)
 	jr	c,rl2
 	xor	a
 	ld	hl,(rcount)
+	ret
+
+; SETFMT: function 4 = set slot E's format override to D (0 = auto),
+; function 5 = slot E's format in use (L) and override (H)
+rsetf:	ld	a,e
+	cp	4
+	ld	a,2
+	ret	nc
+	ld	a,d
+	cp	FMTMAX+1
+	ld	a,2
+	ret	nc
+	ld	hl,fovr
+	ld	a,l
+	add	a,e
+	ld	l,a
+	jr	nc,rsf1
+	inc	h
+rsf1:	ld	(hl),d
+	xor	a
+	ret
+rgetf:	ld	a,e
+	cp	4
+	ld	a,2
+	ret	nc
+	ld	d,0
+	ld	hl,fovr
+	add	hl,de
+	ld	b,(hl)
+	ld	hl,lfmt
+	add	hl,de
+	ld	l,(hl)
+	ld	h,b
+	xor	a
 	ret
 
 ; find a slot (1..3) whose image is a RAM-disk image -> A = slot / 0FFh
@@ -3751,6 +4170,21 @@ rtestmap: call	rbit
 	ret
 
 ; ---- banked strings and variables
+fovr:	defb	0,0,0,0			; SETFMT override per slot (0 = auto)
+lfmt:	defb	0,0,0,0			; format in use per slot
+lindt:	defw	0,0,0,0			; linear-image descriptor per slot
+il_fc:	defb	0
+lofs:	defw	0
+lx0:	defw	0
+ly0:	defw	0
+lx1:	defw	0
+ly1:	defw	0
+ldx:	defw	0
+ldy:	defw	0
+lsx:	defw	0
+lsy:	defw	0
+lerr:	defw	0
+le2:	defw	0
 rimgsig: defb	"CHAMRAMIMG01"
 rfn:	defb	0
 rslot:	defb	0
