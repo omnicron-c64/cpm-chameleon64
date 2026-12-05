@@ -28,6 +28,14 @@ start:	ld	sp,stack
 	and	0DFh
 	cp	'Y'
 	jp	nz,quit
+	ld	de,s_st0		; status before we send anything
+	call	print
+	call	rdstat
+	jp	c,nodrv
+	ld	de,sbuf
+	call	print
+	xor	a			; DOS text commands: plain serial, no fast
+	ld	(fastreq),a		; host announcement
 	ld	de,s_mode
 	call	print
 	ld	hl,c_m1			; 1571 (double sided) mode
@@ -74,6 +82,8 @@ st2:	ld	de,s_stat
 	cp	'0'
 	jp	nz,fmtbad
 	; log the new disk for burst access
+	ld	a,1
+	ld	(fastreq),a
 	ld	de,s_cpm
 	call	print
 	call	finq
@@ -402,7 +412,7 @@ finq:	ld	a,'U'
 bsend:	ld	(bptr),hl
 	ld	a,b
 	ld	(blen),a
-	ld	a,1
+	ld	a,(fastreq)
 	ld	(fastm),a
 	ld	a,28h			; LISTEN 8
 	call	atncmd
@@ -735,7 +745,8 @@ c_n0e:
 s_hello: defb	"FORMAT71 - C128 CP/M double sided disk in the 1571 (drive 8, E:)",0Dh,0Ah
 	defb	"ALL DATA ON THE DISK IN THE 1571 WILL BE ERASED.",0Dh,0Ah
 	defb	"Format it now (Y/N)? $"
-s_mode:	defb	0Dh,0Ah,"U0>M1 (1571 mode): $"
+s_st0:	defb	0Dh,0Ah,"Drive status now: $"
+s_mode:	defb	"U0>M1 (1571 mode): $"
 s_fmt:	defb	"N0:CPM PLUS,65 (format, about 1-2 minutes) $"
 s_stat:	defb	0Dh,0Ah,"Format status: $"
 s_cpm:	defb	"Writing boot sector, BAM and CP/M directory $"
@@ -755,6 +766,7 @@ rxb:	defb	0
 bitn:	defb	0
 tstart:	defw	0
 fastm:	defb	0
+fastreq: defb	1			; announce fast serial in bsend
 bptr:	defw	0
 blen:	defb	0
 btmp:	defb	0
