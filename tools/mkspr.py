@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a CP/M 3 page-relocatable .SPR from a z80asm source.
 
-mkspr.py <source.asm> <out.SPR> [--common]
+mkspr.py <source.asm> <out.SPR> [--common | --split SYMBOL | --prl]
 
 The source must use the symbols ORIGIN (code origin) and SCBBASE (SCB base).
 It is assembled twice:  A: ORIGIN=0,    SCBBASE=0FE00h
@@ -19,6 +19,10 @@ import os, subprocess, sys, tempfile
 
 src, out = sys.argv[1], sys.argv[2]
 common = '--common' in sys.argv
+# --prl: MP/M-style page relocatable file (GSX-80 drivers, GSX.SYS): the same header,
+# code and bitmap, but the code is the ORIGIN=100h build; the loader adds (page - 1)
+# to every marked byte.
+prl = '--prl' in sys.argv
 # --split SYMBOL: banked BIOS.  Everything before SYMBOL (page aligned) is the
 # common part (header byte 10-11); the rest goes to bank 0.  GENCPM relocates
 # by page value: pages below the common length get the BIOS page added, pages
@@ -77,7 +81,7 @@ if csize is not None:
     print(f"split at {split}: common {csize:#06x} bytes, banked {n - csize:#06x} bytes")
 # The bitmap follows the code directly (GENCPM's RelFix starts reading it at
 # offset prgsiz mod 128 of the last code record); only the whole file is padded.
-data = pad(bytes(hdr) + A + bits)
+data = pad(bytes(hdr) + (B if prl else A) + bits)
 open(out, 'wb').write(data)
 scb = sum(1 for i in range(n) if A[i] == 0xFE and (bits[i >> 3] & (0x80 >> (i & 7))))
 print(f"{out}: {n} bytes ({n:#06x}), {rel} relocations ({scb} SCB), file {len(data)} bytes")

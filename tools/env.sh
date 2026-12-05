@@ -8,4 +8,5 @@
 : "${ZPM:=$EXTERN/zpm3n10}"       # ZPM3 BDOS (optional with BDOS=dri)
 : "${ZCCP:=$EXTERN/zccp0293}"     # ZCCP (optional)
 : "${KAYPRO:=$EXTERN/kaypro}"     # Kaypro disk images for the IMGWRITE tests (optional)
+: "${GSX:=$EXTERN/gsx}"           # GSX-80 source (DRI) and GSXTEST (optional, not distributed)
 : "${WORK:=/tmp}"                 # scratch space for RunCPM runs

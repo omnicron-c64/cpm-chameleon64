@@ -27,6 +27,7 @@ variables in `tools/env.sh` elsewhere:
 | `extern/zpm3n10` | `ZPM` | ZPM3 (Simeon Cran): `RESBDOS3.SPR`, `BNKBDOS3.SPR`, utilities. Optional: build with `BDOS=dri` to use the DRI BDOS instead |
 | `extern/zccp0293` | `ZCCP` | ZCCP, optional (copied to A: as `ZCCP.COM` when present) |
 | `extern/kaypro` | `KAYPRO` | Kaypro `.td0` / `.IMG` images, optional: only for `WITH_TD0=1` and the IMGWRITE tests |
+| `extern/gsx` | `GSX` | the DRI GSX-80 source (`src/gsx80_86/...`, from `gsx80_86_src.zip`) and `test/gsxtest.com` (Seasip GSXTEST), optional: `GSX.SYS` is built from it, and both go on A: only with `WITH_GSX=1` |
 
 ## The core
 
@@ -64,6 +65,7 @@ Flash with the SD card removed: `chacocmd --start 0`, wait about 12 seconds, the
 tools/mksys.sh                  # ZPM3 BDOS (default)
 BDOS=dri tools/mksys.sh         # original DRI BDOS
 WITH_TD0=1 tools/mksys.sh       # also copy extern/kaypro/*.td0 onto A:
+WITH_GSX=1 tools/mksys.sh       # also copy GSX.SYS and GSXTEST.COM onto A:
 ```
 
 `mksys.sh`:
@@ -75,7 +77,9 @@ WITH_TD0=1 tools/mksys.sh       # also copy extern/kaypro/*.td0 onto A:
 4. makes the 8 MB image `disk/cpm3a.img` (cpmtools disk definition `chameleon8m`),
    with `CPM3.SYS` in the reserved tracks and the DRI utilities, our utilities
    (`util/*.asm`), ZPM3/ZCCP extras and the BASIC examples on A:;
-5. creates a blank `disk/RAMDISK.IMG` for MSAVE / MLOAD if there is none.
+5. builds the GSX screen driver (`tools/gsxbuild.sh`, see `docs/GDC7220.md`) and copies
+   `DDCHAM.PRL` and `ASSIGN.SYS` onto A:;
+6. creates a blank `disk/RAMDISK.IMG` for MSAVE / MLOAD if there is none.
 
 Copy `disk/cpm3a.img` to the SD card as `CPM3A.IMG`, and `disk/RAMDISK.IMG` if you want
 to save the RAM disk.

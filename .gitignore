@@ -27,3 +27,4 @@ DeMiSTify
 disk/
 bios/*.SPR
 rom/*.lst
+__pycache__/
