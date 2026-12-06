@@ -3046,7 +3046,7 @@ locat:	ld	a,1
 	ld	(locr),de
 lc0:	ld	a,(imodes)
 	cp	2
-	jr	z,lcs
+	jp	z,lcs
 	call	mpoll			; request: forget old movement, note held buttons
 lc1:	ld	bc,(locx)
 	ld	de,(locr)
@@ -3090,14 +3090,40 @@ lc_erase:
 	ld	de,(locr)
 	jp	drawcur
 lc2:	ld	e,a			; the key or button that ended the input
-	ld	d,0
+	ld	a,(imodes)
+	cp	2
+	jr	nz,lc2r
+	push	de
+	call	lcmoved
+	pop	de
+	ld	a,b
+	or	a
+	jr	z,lc2r
+	ld	a,e			; sample mode and it moved: report the move
+	ld	(lpend),a		; now and the key at the next call
+	jp	lcs1
+lc2r:	ld	d,0
 	xor	a
 	call	outi
 	call	locout
-	ld	b,1
+	call	lcmoved
 	ld	de,1
 	jp	setret
-lcs:	call	mpoll			; sample mode: follow the mouse...
+; sample mode: CONTRL(3) = 1 only if the position moved, CONTRL(5) = 1 if a key or
+; button ended it, never both (DR Draw looks at the movement first and would miss
+; the key: its DONE)
+lcs:	ld	hl,(locx)
+	ld	(lsx),hl
+	ld	hl,(locr)
+	ld	(lsr),hl
+	ld	a,(lpend)		; a key held back by the last call
+	or	a
+	jr	z,lcs_m
+	ld	e,a
+	xor	a
+	ld	(lpend),a
+	jr	lc2r
+lcs_m:	call	mpoll			; follow the mouse...
 	ld	(mpress),a
 	call	mmove
 	ld	a,(mpress)
@@ -3111,9 +3137,25 @@ lcs0:	call	pollkey
 	call	locmove
 	jr	c,lc2
 lcs1:	call	locout
-	ld	b,1
+	call	lcmoved
 	ld	de,0
 	jp	setret
+; B = number of points out: 1 in request mode, in sample mode 1 if it moved
+lcmoved: ld	b,1
+	ld	a,(imodes)
+	cp	2
+	ret	nz
+	ld	hl,(locx)
+	ld	de,(lsx)
+	or	a
+	sbc	hl,de
+	ret	nz
+	ld	hl,(locr)
+	ld	de,(lsr)
+	sbc	hl,de
+	ret	nz
+	dec	b
+	ret
 locout:	ld	de,(locx)
 	xor	a
 	call	outp
@@ -3414,6 +3456,7 @@ stecho:	ld	a,(sech)
 
 ; 33: input mode: INTIN(1) device class 1..4, INTIN(2) 1 request / 2 sample
 inmode:	xor	a
+	ld	(lpend),a
 	call	getin
 	ld	bc,0400h
 	call	vrange
@@ -3460,6 +3503,9 @@ finter:	defb	0
 fstyle:	defb	1
 fcolor:	defb	1
 imodes:	defb	1,1,1,1			; locator, valuator, choice, string
+lsx:	defw	0			; sample-mode locator: position at the call
+lsr:	defw	0
+lpend:	defb	0			; sample-mode key waiting to be reported
 
 pcol:	defb	0
 psolid:	defb	0
