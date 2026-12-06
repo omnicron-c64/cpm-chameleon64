@@ -24,7 +24,9 @@ over the Chameleon's USB cable.
 
 In CP/M: `STERM` (or a Kaypro terminal program), then `AT`, `ATDT host[:port]`,
 `ATDT ssh:user@host`, `ATA` when it rings. Settings and the phonebook are kept in
-`~/.chammodem.json`. ChamModem owns the USB link while it runs: press Release USB (or
+`~/.chammodem.json`. `PCGET name` and `PCPUT name` in CP/M copy files from and to the
+folder `~/ChamFiles` (Settings or `--folder DIR` change it) while ChamModem is in
+command mode. ChamModem owns the USB link while it runs: press Release USB (or
 quit) before using `chacocmd` or flashing.
 
 Full description: `docs/USER_GUIDE.md` (Serial port) and `docs/SERIAL.md` in the

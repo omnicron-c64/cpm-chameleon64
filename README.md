@@ -70,6 +70,9 @@ A>
   modem** that dials telnet, raw TCP and **SSH** hosts (`ATDT bbs.example.com`), answers
   incoming TCP calls with `RING` / `ATA` so CP/M BBS programs can take calls, keeps a
   phonebook, and has a window with line lights, a traffic monitor and a USB debug panel.
+- **File copying over USB**: `PCGET *.COM` and `PCPUT *.TXT` in CP/M copy files to
+  and from a folder on the PC through ChamModem (checked blocks, wildcards, any drive),
+  so the SD card can stay in the Chameleon.
 - **Real-time clock** (new in v0.6): `DATE` and file date stamps use the Chameleon's
   clock chip.
 - **Joystick** (either DB9 port) mapped to keys from the OSD, so games can be
@@ -107,7 +110,9 @@ For the serial port, run ChamModem on the PC the Chameleon's USB cable goes to
 ```
 python chammodem.py
 ```
-Then, in CP/M, `STERM` and `ATDT host` (or any Kaypro terminal program).
+Then, in CP/M, `STERM` and `ATDT host` (or any Kaypro terminal program). To copy
+files, put them in the PC folder `ChamFiles` (in your home folder; changeable in
+Settings) and type `PCGET name` in CP/M; `PCPUT name` copies the other way.
 
 ## Repository layout
 

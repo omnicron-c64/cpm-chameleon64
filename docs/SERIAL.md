@@ -91,6 +91,7 @@ then `udevadm control --reload` and replug the Chameleon.
 | `bridge.py` | serial ↔ one connection (TCP socket or SSH channel); `--connect`, `--listen` |
 | `sshconn.py` | SSH sessions (paramiko, optional) |
 | `modem.py` | Hayes modem: AT commands, dialling, `+++`, RING and answer, phonebook |
+| `filesvc.py` | file service for `PCGET` / `PCPUT` (`util/pcget.asm`, `util/pcput.asm`, `util/pcxfer.inc`) in command mode; packet format in its header |
 | `chammodem.py` | the window (Tkinter), `--nogui`, `--demo` |
 | `testserver.py` | a local telnet server (127.0.0.1:2323) for tests |
 | `test_*.py` | offline tests: `python -m unittest discover -p "test_*.py"` |

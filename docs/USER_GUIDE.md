@@ -103,6 +103,7 @@ A mounted `RAMDISK.IMG` is not used as a CP/M drive.
 | `GSXDEMO` | GSX colour demo (see Graphics below) |
 | `STERM` | simple terminal on the serial port (see Serial port below); ^] quits |
 | `SERTEST` | serial speed test: `SERTEST T [kb]` sends, `SERTEST R` receives |
+| `PCGET` / `PCPUT` | copy files from / to a folder on the PC through ChamModem (see Copying files below) |
 | `XMAS` | Christmas demo: snowy scene, sleigh and carols (needs Chars 80-FF = Kaypro graphics) |
 | `NOEL` | Christmas demo in colour on the graphics screen: snowy night, sleigh across the moon, four carols (core v0.6 or later) |
 | `SNBASIC.BAS` | sound from MBASIC (`OUT 224,...`); MBASIC is not included |
@@ -228,7 +229,7 @@ On the PC (in `pc/chammodem`):
 
 | Command | Effect |
 |---|---|
-| `python chammodem.py` | the modem in a window (below): status lights, a monitor of the serial traffic, phonebook and settings editors, a USB debug panel (memory read/write, CPU samples, serial registers) and a Release USB button for `chacocmd`; `--nogui` runs it in a console, `--demo` without a Chameleon. Linux needs `python3-tk` |
+| `python chammodem.py` | the modem in a window (below): status lights, a monitor of the serial traffic, phonebook and settings editors, a USB debug panel (memory read/write, CPU samples, serial registers) and a Release USB button for `chacocmd`; `--nogui` runs it in a console, `--demo` without a Chameleon, `--folder DIR` serves PCGET / PCPUT from DIR. Linux needs `python3-tk` |
 | `python modem.py` | Hayes modem on the serial port (below), console only; takes calls on port 6400 (`--listen PORT`, `--listen 0` for none, `--bind 127.0.0.1` for this PC only) |
 | `python bridge.py --connect host[:port]` | connect the serial port to a telnet host (port 23 by default); `--raw` for plain TCP |
 | `python bridge.py --listen 6400` | take incoming telnet calls on port 6400; carrier (DCD) is on during a call |
@@ -281,6 +282,37 @@ emulation; `kaypro` suits OSD Terminal = Kaypro; a `"term"` in an entry override
 it). bash's bracketed-paste codes (`ESC [?2004h/l`) are taken out, since a CP/M
 screen would show them. SSH host keys not in the system's `known_hosts` are accepted
 on the first call and kept in `~/.chammodem_known_hosts`; a changed key is refused.
+
+### Copying files (`PCGET`, `PCPUT`)
+
+While ChamModem runs (and is not on a call), CP/M can copy files to and from one
+folder on the PC, so the SD card can stay in the Chameleon. The folder is `ChamFiles`
+in your home folder (`C:\Users\name\ChamFiles` on Windows), made when first used;
+change it in Settings ("PCGET / PCPUT folder") or with `--folder DIR`.
+
+| Command | Effect |
+|---|---|
+| `PCGET NOEL.COM` | copy one file from the PC folder to the current drive |
+| `PCGET *.COM B:` or `PCGET B:*.COM` | copy matching files to B: |
+| `PCPUT NOTES.TXT` | copy a file to the PC folder |
+| `PCPUT B:*.*` | copy all files of B: (current user area) to the PC |
+
+- Wildcards work as in CP/M. Only PC files with 8.3 names are seen (others are
+  skipped); CP/M has no folders, so subfolders are not copied.
+- A received file is written as `NAME.$$$` and replaces the old file only when it is
+  complete; on the PC a file is written as `name.part` and renamed at the end.
+- PCPUT replaces a PC file of the same name (in any letter case). Text files (`.TXT`,
+  `.ASM`, `.BAS`, `.DOC`, `.SUB`, ...) are cut at the CP/M end-of-file mark (^Z);
+  other files keep whole 128-byte records. Files from the PC are padded with ^Z to a
+  whole record.
+- Every 1 KB block has a CRC and is asked again if damaged or late. If ChamModem is
+  not running the programs say so at once; if it is on a call they report "No answer
+  from ChamModem" after about 10 s.
+- Speed is at most the link's (about 6 KB/s to CP/M, 9.5 KB/s to the PC), less when
+  the disk is slow; copying to a real drive on E: or F: works at the drive's pace.
+- The window's log lists each file; the traffic monitor leaves the packets out.
+
+The packet format is described in `pc/chammodem/filesvc.py`.
 
 ## Clock
 

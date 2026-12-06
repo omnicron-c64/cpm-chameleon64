@@ -16,6 +16,9 @@ Dialling (ATDT / ATDP / ATD):
 Commands: A, D, E0/1, H0/1, I, L, M, O, Q0/1, Sn=v, Sn?, V0/1, X0-4, Z, &C0/1, &D0-3,
 &F, &V, &W, A/ (repeat). Escape to command mode: guard time, "+++", guard time.
 A caller on the listen port makes RING (and RI) every 6 s; ATA or S0 answers.
+
+In command mode the modem also serves files to PCGET and PCPUT in CP/M from one folder
+(--folder, or "folder" in the settings; default ~/ChamFiles); see filesvc.py.
 """
 
 import json
@@ -25,10 +28,12 @@ import threading
 import time
 
 from bridge import Bridge
+from filesvc import FileService
 from telnet import Telnet  # noqa: F401  (used through Bridge)
 
-VERSION = "ChamModem 1.0"
+VERSION = "ChamModem 1.1"
 CONFIG = os.path.join(os.path.expanduser("~"), ".chammodem.json")
+FOLDER = os.path.join(os.path.expanduser("~"), "ChamFiles")
 
 RESULTS = {"OK": 0, "CONNECT": 1, "RING": 2, "NO CARRIER": 3, "ERROR": 4,
            "NO DIALTONE": 6, "BUSY": 7, "NO ANSWER": 8}
@@ -68,6 +73,8 @@ class Modem:
         self.b.on_serial = self._from_cpm
         self.b.on_event = self._event
         self.b.tap = self._watch_escape
+        self.files = FileService(self.cfg.get("folder") or FOLDER, self.b.send_serial,
+                                 log=log)
         self.state = "command"          # command, dialing, ringing, online
         self.line = bytearray()
         self.last_cmd = b""
@@ -370,6 +377,8 @@ class Modem:
         for ch in data:
             if self.state != "command" and self.state != "ringing":
                 return
+            if self.files.feed(ch):             # PCGET / PCPUT
+                continue
             if ch == self.s[3]:
                 if self.p["E"]:
                     self.b.send_serial(bytes([ch]))
@@ -587,6 +596,7 @@ class Modem:
 
     def close(self):
         self.hangup()
+        self.files.close()
         if self.lsock:
             self.lsock.close()
             self.lsock = None
@@ -601,9 +611,12 @@ def run(args):
     with Chameleon() as c:
         link = SerialLink(c)
         m = Modem(link, cfg, path, log=out)
+        if getattr(args, "folder", None):
+            m.files.folder = os.path.abspath(args.folder)
         port = args.listen if args.listen is not None else cfg.get("listen", 6400)
         m.listen(port or None, args.bind if args.bind is not None else cfg.get("bind", ""))
         out("%s ready (serial %d baud)" % (VERSION, link.baud))
+        out("PCGET / PCPUT folder: %s" % m.files.folder)
         try:
             while True:
                 if not m.step():
@@ -622,6 +635,7 @@ if __name__ == "__main__":
                    help="take calls on this TCP port (0: none; default 6400)")
     p.add_argument("--bind", metavar="ADDR", help="listen address (default all)")
     p.add_argument("--config", metavar="FILE", help="settings file (~/.chammodem.json)")
+    p.add_argument("--folder", metavar="DIR", help="PCGET / PCPUT folder (~/ChamFiles)")
     try:
         run(p.parse_args())
     except ChameleonError as e:

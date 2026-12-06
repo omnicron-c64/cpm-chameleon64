@@ -216,7 +216,8 @@ class App:
                 ("bind", "Listen address (empty = all, 127.0.0.1 = this PC)", ""),
                 ("term", "SSH terminal type", "adm31"),
                 ("columns", "SSH columns", 80),
-                ("rows", "SSH rows", 24))
+                ("rows", "SSH rows", 24),
+                ("folder", "PCGET / PCPUT folder", modem_mod.FOLDER))
         for i, (key, text, default) in enumerate(rows):
             ttk.Label(f, text=text).grid(row=i, column=0, sticky="w", pady=2)
             v = tk.StringVar(value=str(self.cfg.get(key, default)))
@@ -286,6 +287,8 @@ class App:
         self.modem = Modem(MonitorLink(link, self.traffic), self.cfg, self.cfg_path,
                            log=self.log)
         self.modem.ask_password = self.ask_password
+        if self.args.folder:
+            self.modem.files.folder = os.path.abspath(self.args.folder)
         port = int(self.cfg.get("listen", 6400) if self.args.listen is None
                    else self.args.listen)
         try:
@@ -297,6 +300,7 @@ class App:
         self.v_usb.set("USB: demo" if self.args.demo else "USB: attached")
         self.b_usb.configure(text="Release USB")
         self.log("%s ready (serial %d baud)" % (VERSION, link.baud))
+        self.log("PCGET / PCPUT folder: %s" % self.modem.files.folder)
         return True
 
     def detach(self, why):
@@ -365,6 +369,8 @@ class App:
 
     # ----- terminal
     def traffic(self, direction, data):
+        if data[:1] == b"\x01" or self.modem and self.modem.files.active:
+            return                      # PCGET / PCPUT packets: the log has the files
         if self.v_mon.get():
             self.monitor_q.append((direction, data))
 
@@ -487,11 +493,12 @@ class App:
         except ValueError:
             self.log("settings: port, columns and rows must be numbers")
             return
-        for key in ("bind", "term"):
+        for key in ("bind", "term", "folder"):
             self.cfg[key] = self.set_vars[key].get().strip()
         self.cfg["answer_telnet"] = self.v_tn.get()
         self.save_cfg()
         if self.modem:
+            self.modem.files.folder = self.cfg["folder"] or modem_mod.FOLDER
             try:
                 self.modem.listen(self.cfg["listen"] or None, self.cfg["bind"])
             except OSError as e:
@@ -611,6 +618,7 @@ def main():
     p.add_argument("--listen", type=int, metavar="PORT", help="TCP port for calls (0: none)")
     p.add_argument("--bind", metavar="ADDR", help="listen address (default all)")
     p.add_argument("--config", metavar="FILE", help="settings file (~/.chammodem.json)")
+    p.add_argument("--folder", metavar="DIR", help="PCGET / PCPUT folder (~/ChamFiles)")
     p.add_argument("--verbose", action="store_true", help="also print the log")
     p.add_argument("--quit-after", type=float, help=argparse.SUPPRESS)  # tests
     args = p.parse_args()

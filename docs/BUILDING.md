@@ -103,6 +103,7 @@ under RunCPM, then compare the result with a Python model:
 | `tools/imdtest.sh` | IMD decoding of Kaypro 4 images |
 | `tools/blinetest.sh` | the Kaypro line-drawing code (`bline`) |
 | `tools/xmastest.sh N out.png` | runs `XMAS` for N frames with VRAM in RAM and renders the screen as `text80.v` would |
+| `tools/pctest.py` | `PCGET` / `PCPUT` end to end: builds a RunCPM whose SIO ports go over 127.0.0.1 to the real `modem.py` + `filesvc.py`, copies files both ways (wildcards, drives, replace, empty and text files) and damages one byte to check the retry |
 | `tools/noeltest.sh [N] [prefix]` | runs `NOEL` for N frames with the GDC writes logged and renders snapshots through `gdcmodel.py` (`SW0=n` starts the sleigh early, `SNAPS=a,b` picks the frames; slow, about 2 s a frame) |
 
 Other helpers: `tools/checksys.py` / `checkbank.py` (CPM3.SYS layout and banked-code
