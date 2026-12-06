@@ -287,7 +287,7 @@ class App:
         self.modem = Modem(MonitorLink(link, self.traffic), self.cfg, self.cfg_path,
                            log=self.log)
         self.modem.ask_password = self.ask_password
-        if self.args.folder:
+        if getattr(self.args, "folder", None):
             self.modem.files.folder = os.path.abspath(self.args.folder)
         port = int(self.cfg.get("listen", 6400) if self.args.listen is None
                    else self.args.listen)
@@ -369,7 +369,8 @@ class App:
 
     # ----- terminal
     def traffic(self, direction, data):
-        if data[:1] == b"\x01" or self.modem and self.modem.files.active:
+        if self.modem and self.modem.state != "online" and (
+                data[:1] == b"\x01" or self.modem.files.active):
             return                      # PCGET / PCPUT packets: the log has the files
         if self.v_mon.get():
             self.monitor_q.append((direction, data))
