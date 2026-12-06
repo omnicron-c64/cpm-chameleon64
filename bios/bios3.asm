@@ -188,7 +188,9 @@ rlccp:	ld	bc,0F00h		; bank 2 -> bank 1
 	ld	(xflag),a
 	jp	move
 
-noccp:	ld	hl,s_noccp
+noccp:	xor	a
+	call	selmem
+	ld	hl,s_noccp
 	call	puts
 nc1:	call	conin
 	jp	boot
@@ -629,6 +631,8 @@ bnkcall: ld	(bcfn),hl
 	ld	sp,fstack
 	push	ix
 	push	af
+	ld	a,1
+	ld	(inbnk),a
 	xor	a
 	out	(BANKP),a
 	pop	af
@@ -637,6 +641,8 @@ bnkcall: ld	(bcfn),hl
 	ld	hl,(bcfn)
 	jp	(hl)
 bcret:	push	af
+	xor	a
+	ld	(inbnk),a
 	ld	a,(curbnk)
 	out	(BANKP),a
 	pop	af
@@ -869,11 +875,101 @@ time:	ld	a,c
 
 siook:	defb	0
 
+; ------------------------------------------------------------ console (CRT) stubs
+; The keyboard and terminal code lives in bank 0.  These stubs switch to bank 0
+; and the BIOS stack; a caller already in bank 0 (inside bnkcall) goes direct.
+; AF, BC, DE pass through; HL, IX and IY are kept.
+crtst:	push	hl
+	ld	hl,bcrtst
+	jr	crtc
+crtin:	push	hl
+	ld	hl,bcrtin
+	jr	crtc
+crtout:	push	hl
+	ld	hl,bcrtout
+	jr	crtc
+coninit: push	hl
+	ld	hl,bconinit
+crtc:	call	crtcall
+	pop	hl
+	ret
+crtcall: push	af
+	ld	a,(inbnk)
+	or	a
+	jr	nz,cc_dir
+	pop	af
+	ld	(ccsp),sp
+	ld	sp,fstack
+	push	ix
+	push	iy
+	push	af
+	xor	a
+	out	(BANKP),a
+	pop	af
+	call	cc_jp
+	push	af
+	ld	a,(curbnk)
+	out	(BANKP),a
+	pop	af
+	pop	iy
+	pop	ix
+	ld	sp,(ccsp)
+	ret
+cc_dir:	pop	af
+cc_jp:	jp	(hl)
+
+; print the string at HL (in the selected bank)
+puts:	ld	a,(hl)
+	or	a
+	ret	z
+	push	bc
+	ld	c,a
+	call	crtout
+	pop	bc
+	inc	hl
+	jr	puts
+
+; ------------------------------------------------------------ data
+s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
+
+; ------------------------------------------------------------ variables
+curbnk:	defb	0
+dmabnk:	defb	0
+xflag:	defb	0
+xsrc:	defb	0
+xdst:	defb	0
+curdsk:	defb	0
+curtrk:	defw	0
+cursec:	defw	0
+dmaadr:	defw	80h
+savsp:	defw	0			; caller's stack (bnkcall)
+ccsp:	defw	0			; caller's stack (crtcall)
+inbnk:	defb	0			; 1 while bnkcall runs a bank-0 routine
+ramok:	defb	0			; M: available (core has 8-bit banks)
+bcfn:	defw	0
+xsb:	defb	0			; bxcopy source / destination bank
+xdb:	defb	0
+bxn:	defb	0
+bounce:	defs	128,0			; bxcopy bounce buffer (common)
+	defs	160,0			; disk I/O stack
+fstack:
+	defs	64,0			; boot stack
+bstack:
+biosend:
+
+; ================================================================ banked part
+; Everything from here is placed by GENCPM in bank 0 (below the banked BDOS)
+; and runs only with bank 0 selected: reach it through bnkcall.
+	defs	(256 - ($ & 255)) & 255
+bnkbase:
+; ------------------------------------------------------------ CRT console (bank 0)
+; Keyboard and terminal code, reached from the common stubs (bcrtst, bcrtin,
+; bcrtout, bconinit) through crtcall.
 ; ------------------------------------------------------------ console input
 ; CONST: A = 0FFh if a character is waiting.  Must be cheap: programs (games
 ; in particular) poll it constantly, some for timing.  The PS/2 queue is one
 ; port read; the C64 matrix is scanned at most once per 70 Hz tick.
-crtst:	ld	a,(kbuff)
+bcrtst:	ld	a,(kbuff)
 	or	a
 	jr	nz,cs_yes
 	in	a,(KSTAT)		; PS/2 event waiting?
@@ -902,9 +998,9 @@ cs_yes:	ld	a,0FFh
 cs_no:	xor	a
 	ret
 
-crtin:	call	crtst
+bcrtin:	call	bcrtst
 	or	a
-	jr	z,crtin
+	jr	z,bcrtin
 	xor	a
 	ld	(kbuff),a
 	ld	a,(kbuf)
@@ -1272,7 +1368,7 @@ savprev: ld	hl,kcur
 ;  ESC E insert line   ESC R delete line   ESC Q insert char   ESC W delete char
 ;  ESC ) dim on   ESC ( dim off   ESC G n  attributes (0 normal, 2 blink, 4 reverse, 8 underline)
 ;  ^H left  ^L right  ^K up  ^J line feed  ^M return  ^G bell (port E1h)
-crtout:	push	af
+bcrtout:	push	af
 	push	bc
 	push	de
 	push	hl
@@ -1485,8 +1581,7 @@ kl0:	ld	a,c
 	ret	nz
 	xor	a
 	ld	(escst),a
-	ld	hl,bline		; draw it (banked BIOS)
-	jp	bnkcall
+	jp	bline			; draw it
 k_on:	xor	a
 	ld	(escst),a
 	ld	a,c
@@ -1981,7 +2076,7 @@ bigcopy: ld	a,l
 	out	(BCMD),a
 	jp	bwait
 
-coninit: xor	a
+bconinit: xor	a
 	ld	(escst),a
 	ld	(attr),a
 	ld	(kmods),a
@@ -2005,18 +2100,7 @@ ci1:	ld	(hl),0FFh
 	ld	(col),a
 	jp	t_sync
 
-puts:	ld	a,(hl)
-	or	a
-	ret	z
-	push	hl
-	call	term
-	pop	hl
-	inc	hl
-	jr	puts
-
-; ------------------------------------------------------------ data
-signon:	defb	"Chameleon CP/M Plus BIOS v1.5 (banked; ZPM3; M: RAM disk; sound; serial; RTC; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
-s_noccp: defb	0Dh,0Ah,"BIOS: A:CCP.COM not found - insert a system disk, press a key",0
+signon:	defb	"Chameleon CP/M Plus BIOS v1.6 (banked; ZPM3; M: RAM disk; sound; serial; RTC; A-D images, E:/F: 1571/1581 on IEC 8/9)",0Dh,0Ah,0
 
 ; PS/2 scan code set 2 -> ASCII
 ps2_lo:	defb	0,0,0,0,0,0,0,0,0,0,0,0,0,09h,'`',0
@@ -2054,16 +2138,7 @@ c64_hi:	defb	7Fh, '#', '%', 27h, ')', '|', 5Ch,'!'
 	defb	0,   'E', 'T', 'U', 'O', '{', '~', 'Q'
 	defb	05h, 0,   'X', 'V', 'N', '<', '?', 1Bh
 
-; ------------------------------------------------------------ variables
-curbnk:	defb	0
-dmabnk:	defb	0
-xflag:	defb	0
-xsrc:	defb	0
-xdst:	defb	0
-curdsk:	defb	0
-curtrk:	defw	0
-cursec:	defw	0
-dmaadr:	defw	80h
+; console variables
 row:	defb	0
 col:	defb	0
 attr:	defb	0
@@ -2093,24 +2168,7 @@ jtime:	defb	0
 jdelay:	defb	35
 kprev:	defs	8,0FFh
 kcur:	defs	8,0FFh
-savsp:	defw	0			; caller's stack (bnkcall)
-ramok:	defb	0			; M: available (core has 8-bit banks)
-bcfn:	defw	0
-xsb:	defb	0			; bxcopy source / destination bank
-xdb:	defb	0
-bxn:	defb	0
-bounce:	defs	128,0			; bxcopy bounce buffer (common)
-	defs	160,0			; disk I/O stack
-fstack:
-	defs	64,0			; boot stack
-bstack:
-biosend:
 
-; ================================================================ banked part
-; Everything from here is placed by GENCPM in bank 0 (below the banked BDOS)
-; and runs only with bank 0 selected: reach it through bnkcall.
-	defs	(256 - ($ & 255)) & 255
-bnkbase:
 ; C128 CP/M on a 1581: dpb 1024,5,159,2048,128,0 (cxdisk dpb$1581)
 ;   5 x 1 KB sectors per CP/M track, each two 512-byte MFM sectors
 dpb81:	defw	40

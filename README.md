@@ -14,14 +14,14 @@ to work: use a PS/2 keyboard and the docking station, or plug the Chameleon into
 C64 and use the C64 keyboard.
 
 ```
-Chameleon CP/M Plus BIOS v1.5 (banked; ZPM3; M: RAM disk; sound; serial; RTC; A-D images, E:/F: 1571/1581 on IEC 8/9)
+Chameleon CP/M Plus BIOS v1.6 (banked; ZPM3; M: RAM disk; sound; serial; RTC; A-D images, E:/F: 1571/1581 on IEC 8/9)
 A>
 ```
 
 ## Features
 
 - **Z80** (T80) at about 4.2 MHz, **banked CP/M Plus 3.0** with the ZPM3 BDOS (or the
-  original DRI BDOS), about 56 KB TPA.
+  original DRI BDOS), about 60 KB TPA.
 - **80×25 text** on VGA (640×400 at 70 Hz) in white, green or amber, with reverse,
   dim, blink and underline attributes and a hardware fill/copy engine for fast scrolling.
 - **Terminal emulation**: ADM-31 (as C128 CP/M) or **Kaypro '84**, including the
@@ -83,8 +83,8 @@ A>
 Hardware status: everything above is tested on real hardware except the **1581**,
 which follows C128 CP/M's driver but has not been tried on a drive yet. Kaypro serial
 programs: Kermit-80 3.9A (Kaypro II build) transfers files both ways through ChamModem;
-QTERM and IMP are expected to work but have not been tried yet. DR Draw does not fit
-in memory yet with GSX loaded (see the user guide's Graphics section).
+QTERM and IMP are expected to work but have not been tried yet. DR Draw runs with
+our GSX from BIOS v1.6 on (which gives the TPA 2.5 KB more).
 
 ## Quick start
 

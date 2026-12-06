@@ -181,9 +181,9 @@ drive. GSX programs made for other CP/M machines with DRI's GENGRAF (DR Graph,
 GSXTEST, ...) run here too, but their loader only looks on the current drive: copy
 `GSX.SYS`, `ASSIGN.SYS` and `DDCHAM.PRL` next to them.
 
-Known limit: with `GSX.SYS` and `DDCHAM` loaded at the top of the TPA, DR Draw is
-short of memory (by about 1.25 KB in our tests): it shows its sign-on and licence
-screen, then drops back to the prompt. Freeing memory in the BIOS is planned.
+DR Draw runs too (BIOS v1.6 or later; with v1.5 it was about 1.25 KB short of memory
+and dropped back to the prompt after its licence screen). It looks for its files on
+M: first and then on the current drive.
 
 What the driver offers: lines in 6 styles, 6 marker types, text in 8 sizes (16 to
 128 pixels high) at 0°, 90°, 180° and 270°, filled areas (solid, 6 patterns, 6 hatches),
