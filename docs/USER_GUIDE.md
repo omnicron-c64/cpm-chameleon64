@@ -79,15 +79,56 @@ The BIOS talks C128 fast serial and burst mode, and detects the disk on each log
 
 ### RAM disk M:
 
-M: lives in SDRAM banks 17–254 (bank 255 holds the graphics planes) and survives a reset (not power-off). To keep it:
+M: is an 11 MB drive in SDRAM (banks 17–254; bank 255 holds the graphics planes). It
+is fast and keeps its files across a reset, but it is empty after
+the Chameleon is switched off. To keep it across power-off, save it to a RAM-disk
+image on the SD card.
 
-1. Put a `RAMDISK.IMG` (12 MB, made by `tools/mksys.sh`) on the SD card and mount it in a
-   slot, for example Drive D:.
-2. `MSAVE` writes M: to it (`MSAVE D:` to name the slot).
-3. At the next power-on a mounted, saved `RAMDISK.IMG` is loaded into M: automatically;
-   `MLOAD` loads it by hand.
+**The image.** `RAMDISK.IMG` (12 MB) comes in `RAMDISK.zip` on the Releases page
+(`tools/mksys.sh` also makes one). Unzip it onto the SD card and mount it in the OSD
+as Drive B:, C: or D:. That slot then only holds the saved copy of M:. It is not a
+CP/M drive, so `DIR D:` shows nothing useful.
 
-A mounted `RAMDISK.IMG` is not used as a CP/M drive.
+**Saving.** Copy your files to M: (`PIP M:=E:*.*`, `PCGET *.* M:`, ...), then type
+`MSAVE`, or `MSAVE D:` to name the slot (without a drive it uses the first slot
+holding a RAM-disk image). It prints `Saving M: to slot D: ... done, n blocks of 4 KB`.
+Each `MSAVE` replaces the previous save, so run it again whenever you change M: and
+want to keep the change.
+
+**Loading.**
+
+- *Automatically at power-on:* after switching on, mount `RAMDISK.IMG` in the OSD
+  **before** you press `B` at the boot monitor. While booting, the BIOS prints
+  `Loading M: from the RAM-disk image... done`, and `DIR M:` shows your files.
+- *By hand:* if you mounted the image after CP/M started, type `MLOAD` (or `MLOAD D:`).
+  `MLOAD` replaces everything on M: with the saved copy; it does not merge.
+- After a reset (not a power-off) M: still holds its files, so nothing is loaded and
+  M: keeps what it had, including changes you have not saved yet.
+
+A typical session:
+
+```
+(OSD: mount RAMDISK.IMG as Drive D:)
+A>PIP M:=E:*.*
+A>MSAVE
+Saving M: to slot D: ... done, 25 blocks of 4 KB.
+(switch off; later switch on, mount RAMDISK.IMG as D: in the OSD, press B)
+Loading M: from the RAM-disk image... done
+A>DIR M:
+```
+
+Messages from `MSAVE` and `MLOAD`:
+
+| Message | Meaning |
+|---|---|
+| `No RAM-disk image mounted` | no slot holds `RAMDISK.IMG`: mount it in B:, C: or D: |
+| `no RAM-disk image in that slot` | the slot you named holds another kind of image |
+| `the image holds no saved RAM disk yet` | (`MLOAD`) a fresh image: run `MSAVE` first |
+| `disk error` | the SD card could not be read or written |
+| `no M:` | the core is older than v0.4 and has no RAM disk |
+
+Programs that look for their files on M: first, such as DR Draw, start faster from
+it; keep a saved copy so you do not have to copy them again after every power-on.
 
 ## Utilities on A:
 
