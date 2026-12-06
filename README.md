@@ -49,6 +49,12 @@ A>
   chimney smoke, Santa's sleigh flying past the moon, greetings and a scroller, while
   the SN76489 plays *Jingle Bells* (with sleigh bells), *We Wish You a Merry Christmas*
   and *Deck the Halls*. Merry Christmas!
+- **NOEL, a Christmas demo in colour** (v0.6 core): type `NOEL` for a night scene in
+  640×400 and 16 colours, with snow that settles on the ground, the roof and the tree,
+  chasing tree lights, a fire flickering in the windows, chimney smoke, twinkling stars,
+  Santa's sleigh crossing the moon and changing greetings, while the SN76489 plays
+  *Hark! The Herald Angels Sing*, *Good King Wenceslas*, *Joy to the World* and
+  *Silent Night*.
 - **Graphics** (new in v0.6): 640×400 in 16 colours from 4096, behind or over the
   text, drawn by a **µPD7220-compatible GDC** (lines, arcs, rectangles, area fill,
   characters, read-back, scrolling) at the 7220's ports. **GSX-80** programs draw on it

@@ -104,6 +104,7 @@ A mounted `RAMDISK.IMG` is not used as a CP/M drive.
 | `STERM` | simple terminal on the serial port (see Serial port below); ^] quits |
 | `SERTEST` | serial speed test: `SERTEST T [kb]` sends, `SERTEST R` receives |
 | `XMAS` | Christmas demo: snowy scene, sleigh and carols (needs Chars 80-FF = Kaypro graphics) |
+| `NOEL` | Christmas demo in colour on the graphics screen: snowy night, sleigh across the moon, four carols (core v0.6 or later) |
 | `SNBASIC.BAS` | sound from MBASIC (`OUT 224,...`); MBASIC is not included |
 | `ZCCP.COM` | ZCCP command processor, opt-in: `REN DRICCP.COM=CCP.COM` then `REN CCP.COM=ZCCP.COM` |
 
