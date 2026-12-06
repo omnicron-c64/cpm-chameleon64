@@ -82,7 +82,9 @@ A>
 
 Hardware status: everything above is tested on real hardware except the **1581**,
 which follows C128 CP/M's driver but has not been tried on a drive yet. Kaypro serial
-programs (QTERM, IMP, Kermit) are expected to work but have not been tried yet.
+programs: Kermit-80 3.9A (Kaypro II build) transfers files both ways through ChamModem;
+QTERM and IMP are expected to work but have not been tried yet. DR Draw does not fit
+in memory yet with GSX loaded (see the user guide's Graphics section).
 
 ## Quick start
 

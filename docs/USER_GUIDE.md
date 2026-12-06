@@ -181,6 +181,10 @@ drive. GSX programs made for other CP/M machines with DRI's GENGRAF (DR Graph,
 GSXTEST, ...) run here too, but their loader only looks on the current drive: copy
 `GSX.SYS`, `ASSIGN.SYS` and `DDCHAM.PRL` next to them.
 
+Known limit: with `GSX.SYS` and `DDCHAM` loaded at the top of the TPA, DR Draw is
+short of memory (by about 1.25 KB in our tests): it shows its sign-on and licence
+screen, then drops back to the prompt. Freeing memory in the BIOS is planned.
+
 What the driver offers: lines in 6 styles, 6 marker types, text in 8 sizes (16 to
 128 pixels high) at 0°, 90°, 180° and 270°, filled areas (solid, 6 patterns, 6 hatches),
 bars, arcs, pie slices, circles, cell arrays (also read back), the palette, a crosshair
@@ -313,6 +317,19 @@ change it in Settings ("PCGET / PCPUT folder") or with `--folder DIR`.
 - The window's log lists each file; the traffic monitor leaves the packets out.
 
 The packet format is described in `pc/chammodem/filesvc.py`.
+
+### Kermit
+
+Kermit-80 (the Kaypro II build) works through ChamModem: `CONNECT`, dial with
+`ATDT host` or `ATDT ssh:user@host`, start Kermit on the host, escape back (Ctrl-\ then
+C; on the C64 keyboard Ctrl-£) and `SEND` or `RECEIVE`. Receiving onto a real drive
+(E:, F:) needs longer timeouts on the host, because Kermit-80 does not read the line
+while it writes to the disk; with C-Kermit:
+
+    kermit -C "set send timeout 20 fixed, set file type binary, send file, exit"
+
+Kermit-80 keeps an existing file and renames the new one (`RAND&.BIN`) unless
+`SET WARNING OFF` is given first.
 
 ## Clock
 
