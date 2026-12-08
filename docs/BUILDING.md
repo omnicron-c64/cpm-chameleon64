@@ -8,7 +8,8 @@ developed on Debian.
 
 | Tool | For | Notes |
 |---|---|---|
-| Quartus II 13.1 (Web Edition, Cyclone III) | core | the 64-bit fitter: `QUARTUS_64BIT=1` (set by `tools/build.sh`) |
+| Quartus II 13.1 (Web Edition, Cyclone III) | V1 core | the 64-bit fitter: `QUARTUS_64BIT=1` (set by `tools/build.sh`) |
+| Quartus Prime Lite 18.1 (Cyclone 10 LP) | V2 core | `QUARTUS_CYCLONE10LP` in DeMiSTify's `site.mk` |
 | DeMiSTify + its toolchain (vbcc, EightThirtyTwo) | core | see below |
 | `z80asm` (Bas Wijnen, Debian package `z80asm`) | BIOS, ROM, utilities | |
 | `cpmtools` (`mkfs.cpm`, `cpmcp`, `cpmls`) | system disk | |
@@ -58,6 +59,22 @@ regenerates the font.
 
 Flash with the SD card removed: `chacocmd --start 0`, wait about 12 seconds, then
 `chacocmd --flashrbf <slot> cpm_chameleon64.rbf`.
+
+### Chameleon V2 (beta)
+
+```
+tools/build.sh chameleon64v2
+```
+
+builds `chameleon64v2/output_files/cpm_chameleon64v2.rbf` with the Quartus set for
+Cyclone 10 LP in `site.mk`. `chameleon64v2/chameleon64v2_top.vhd` follows the V1
+top-level feature for feature, with DeMiSTify's V2 I/O blocks in place of the V1 CPLD
+mux: `chameleon2_io` (cartridge port, C64 keyboard and joysticks),
+`chameleon2_io_ps2iec` (PS/2 and IEC inputs) and `chameleon2_io_shiftreg` (PS/2
+outputs, LEDs). SPI, RTC and the IEC outputs are FPGA pins on V2; the IEC outputs are
+inverted (high pulls the line low) and the sync outputs are not. Timing: setup is met;
+hold on the SDRAM pins is about 0.6 ns short at the fast corner (V1: 0.27 ns, works on
+hardware). The V2 build has not been tested on hardware yet.
 
 ## The system disk
 

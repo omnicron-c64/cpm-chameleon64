@@ -28,3 +28,13 @@ disk/
 bios/*.SPR
 rom/*.lst
 __pycache__/
+chameleon64v2/*.log
+chameleon64v2/*.ppf
+chameleon64v2/*.qdf
+chameleon64v2/*.qpf
+chameleon64v2/*.qsf
+chameleon64v2/*.txt
+chameleon64v2/*_files.tcl
+chameleon64v2/db/
+chameleon64v2/incremental_db/
+chameleon64v2/output_files/

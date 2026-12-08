@@ -1,6 +1,7 @@
 # cpm-chameleon64
 
-A **CP/M Plus 3.0 machine** for the **Turbo Chameleon 64 V1** (Cyclone III EP3C25),
+A **CP/M Plus 3.0 machine** for the **Turbo Chameleon 64 V1** (Cyclone III EP3C25)
+— with an untested **V2 beta** (Cyclone 10 LP), see below —
 built with [DeMiSTify](https://github.com/robinsonb5/DeMiSTify). A Z80 with
 16 MB of banked RAM, an 80×25 screen, a 640×400 16-colour graphics screen with a
 µPD7220-compatible drawing engine and GSX, SD-card disk images, an 11 MB RAM disk, an
@@ -103,6 +104,16 @@ Download `cpm_chameleon64.rbf`, `CPM3A.IMG` and (optional) `RAMDISK.zip` and
 3. Start the core from the Chameleon menu. Open the OSD (left button or F12), mount
    `CPM3A.IMG` as **Drive A:**, and type **`B`** at the boot monitor.
 
+### Chameleon V2 (beta)
+
+`cpm_chameleon64v2_beta.rbf` is the same core built for the Chameleon V2. It has
+**not been tested on V2 hardware yet**. Flash it the same way and use the same
+`CPM3A.IMG`; the disk images do not depend on the board. Booting, SD images, keyboard
+and video should work as on V1. The parts most likely to need fixes are the IEC drives
+(1571/1581), the PS/2 mouse and the USB debug link (`chacocmd --dumpmem`). Please
+report what works and what doesn't in the
+[issues](https://github.com/omnicron-c64/cpm-chameleon64/issues).
+
 See the **[user guide](docs/USER_GUIDE.md)** for drives, formats, the utilities, the
 terminal, graphics, the serial port and the OSD options.
 
@@ -125,6 +136,7 @@ Settings) and type `PCGET name` in CP/M; `PCPUT name` copies the other way.
 | `gsx/` | GSX: `GSX.SYS` runtime, `DDCHAM` screen driver, program loader, `GSXDEMO` |
 | `pc/chammodem/` | ChamModem, the PC side of the serial port (Python), with its tests |
 | `chameleon64/` | Chameleon V1 board glue (from [c64-chameleon64](https://github.com/omnicron-c64/c64-chameleon64)) |
+| `chameleon64v2/` | Chameleon V2 board glue (beta): the V1 top-level ported to the V2 I/O blocks |
 | `firmware/` | DeMiSTify controller configuration |
 | `rom/monitor.asm` | boot monitor (8 KB ROM: boot, disk and IEC diagnostics) |
 | `bios/bios3.asm` | the banked CP/M 3 BIOS: console/terminal, all drive types, RAM disk |
