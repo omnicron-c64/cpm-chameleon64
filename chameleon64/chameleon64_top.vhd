@@ -177,6 +177,18 @@ architecture rtl of chameleon64_top is
 	signal usb_reconfig : std_logic := '0';
 	signal recfg_cnt : unsigned(22 downto 0) := (others => '0');
 	signal dbg_ack_guest : std_logic;
+	-- 9E test: byte generator, rate register at USB address 0x7F000000
+	signal t9_rate : unsigned(7 downto 0) := (others => '0');   -- 0 = off, else one byte per rate*1024 clocks
+	signal t9_div : unsigned(17 downto 0) := (others => '0');
+	signal t9_cnt : unsigned(7 downto 0) := (others => '0');
+	signal t9_valid : std_logic := '0';
+	signal t9_ack : std_logic;
+	signal usb_req_last : std_logic := '0';
+	signal guest_req : std_logic := '0';
+	signal ack_out : std_logic := '0';
+	signal guest_busy : std_logic := '0';
+	signal guest_ackd : std_logic_vector(1 downto 0) := "00";
+	signal local_rd : unsigned(7 downto 0) := (others => '0');
 	signal dbg_rdata_guest : std_logic_vector(7 downto 0);
 	signal ir_data : std_logic;
 
@@ -442,14 +454,59 @@ iec_srq_out => iec_srq_out_r,
 		serial_cts_n => usart_rts,
 		serial_debug_trigger => open,
 		serial_debug_data => open,
-		remote_reset => open
+		remote_reset => open,
+		tx_data => t9_cnt,
+		tx_valid => t9_valid,
+		tx_ack => t9_ack
 	);
 
 	process(clk_100)
 	begin
 		if rising_edge(clk_100) then
-			usb_ack_s <= usb_ack_s(0) & dbg_ack_guest;
-			usb_d <= unsigned(dbg_rdata_guest);
+			usb_ack_s <= usb_ack_s(0) & ack_out;
+			-- USB memory requests: 0x7Fxxxxxx is handled here, the rest goes to the guest
+			usb_req_last <= usb_req;
+			if usb_req /= usb_req_last then
+				if usb_a(31 downto 24) = X"7F" then
+					if usb_we = '1' then
+						t9_rate <= usb_q;
+					end if;
+					local_rd <= t9_rate;
+					usb_d <= t9_rate;
+					ack_out <= usb_req;
+				else
+					guest_req <= not guest_req;
+					guest_busy <= '1';
+				end if;
+			elsif guest_busy = '1' then
+				-- the guest runs on its own clock: wait until its ack has been
+				-- stable for two clocks before taking its data and answering
+				usb_d <= unsigned(dbg_rdata_guest);
+				if dbg_ack_guest = guest_req then
+					guest_ackd <= guest_ackd(0) & '1';
+				else
+					guest_ackd <= "00";
+				end if;
+				if guest_ackd = "11" then
+					ack_out <= usb_req_last;
+					guest_busy <= '0';
+					guest_ackd <= "00";
+				end if;
+			end if;
+			-- generator: counting bytes at the set rate
+			if t9_ack = '1' then
+				t9_valid <= '0';
+				t9_cnt <= t9_cnt + 1;
+			end if;
+			if t9_rate = 0 then
+				t9_div <= (others => '0');
+				t9_valid <= '0';
+			elsif t9_div(17 downto 10) >= t9_rate then
+				t9_div <= (others => '0');
+				t9_valid <= '1';
+			else
+				t9_div <= t9_div + 1;
+			end if;
 			-- freeze + reset held together (~80 ms): back to the Chameleon menu (slot 0)
 			if freeze_n = '0' and button_reset_n = '0' then
 				if recfg_cnt(22) = '0' then
@@ -512,7 +569,7 @@ iec_srq_out => iec_srq_out_r,
 		C64_RESTORE_N => c64_keys(64),
 		C64_FREEZE_N => freeze_button_n, -- middle button
 		C64_RESET_N => button_reset_n,    -- right button: C64 reset, disk stays mounted
-		DBG_REQ => usb_req,
+		DBG_REQ => guest_req,
 		DBG_WE => usb_we,
 		DBG_ADDR => std_logic_vector(usb_a),
 		DBG_WDATA => std_logic_vector(usb_q),

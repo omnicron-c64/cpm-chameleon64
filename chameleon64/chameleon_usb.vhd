@@ -87,7 +87,12 @@ entity chameleon_usb is
 		serial_debug_trigger : out std_logic;
 		serial_debug_data : out unsigned(8 downto 0);
 
-		remote_reset : out std_logic
+		remote_reset : out std_logic;
+
+		-- unsolicited bytes to the USB chip (collected on the PC with 9E)
+		tx_data : in unsigned(7 downto 0) := (others => '0');
+		tx_valid : in std_logic := '0';
+		tx_ack : out std_logic
 	);
 end entity;
 
@@ -154,6 +159,7 @@ begin
 	begin
 		if rising_edge(clk) then
 			send_trigger <= '0';
+			tx_ack <= '0';
 			remote_reset_reg <= '0';
 			case state is
 			when STATE_RESET =>
@@ -165,6 +171,10 @@ begin
 				if (send_empty = '1') and (reconfig = '1') then
 					send_data <= "11111" & reconfig_slot;
 					send_trigger <= '1';
+				elsif (send_empty = '1') and (tx_valid = '1') and (send_trigger = '0') then
+					send_data <= "0" & tx_data;
+					send_trigger <= '1';
+					tx_ack <= '1';
 				end if;
 			when STATE_READ =>
 				if (req_reg = ack) and (send_empty = '1') then
